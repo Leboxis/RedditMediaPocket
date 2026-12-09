@@ -35,12 +35,13 @@ struct UserCollection: Codable, Identifiable, Equatable {
     var isRedGifsGif = false
     /// Posts Reddit isolés (`r/posts`) : seuls les posts collés sont lus.
     var isRedditPosts = false
+    /// Vidéos XMegaDrive isolées (`xmd/videos`) : téléchargées dans la meilleure qualité disponible.
+    var isXMegaDrive = false
     var archived = false
     var lastRun: Date?
     /// Clé canonique : `u/pseudo`, `r/sub`, `saved/pseudo`, `x/profil`,
     /// `rg/pseudo`, `rg/#tag`, `rg/gif/<id>`, `tw/pseudo`, `tt/pseudo`,
-    /// `ttv/videos` ou `r/posts`. Les vidéos TikTok isolées partagent
-    /// toutes la même clé : un seul dossier global.
+    /// `ttv/videos`, `reddit/posts` ou `xmd/videos`.
     var id: String {
         if isTikTokSaved { return "ts/\(name)" }
         if isTikTokVideo { return "ttv/videos" }
@@ -54,16 +55,19 @@ struct UserCollection: Codable, Identifiable, Equatable {
         if isSaved { return "saved/\(name)" }
         if isXFetish { return "x/\(name)" }
         if isRedditPosts { return "reddit/posts" }
+        if isXMegaDrive { return "xmd/videos" }
         return (isSubreddit ? "r/" : "u/") + name
     }
     var displayName: String {
         if isTwitterSaved { return L("Sauvegardés X", "X saved") }
+        if isXMegaDrive { return "XMegaDrive" }
         return isTikTokVideo ? "Tiktok - Videos" : (isSaved ? "Saved" : id)
     }
-    /// Icône SF Symbol unifiée pour les 14 types de collection.
+    /// Icône SF Symbol unifiée pour les types de collection.
     var icon: String {
         if isSaved { return "heart.fill" }
         if isXFetish { return "flame" }
+        if isXMegaDrive { return "play.rectangle.fill" }
         if isRedGifs || isRedGifsTag || isRedGifsGif { return "film" }
         if isTwitter { return "at" }
         if isTwitterSaved { return "bookmark.fill" }
@@ -93,6 +97,7 @@ struct UserCollection: Codable, Identifiable, Equatable {
         if isSaved { return "saved.\(name)" }
         if isXFetish { return "x.\(name)" }
         if isRedditPosts { return "reddit.posts" }
+        if isXMegaDrive { return "xmd.videos" }
         return isSubreddit ? "r.\(name)" : name
     }
 
@@ -113,14 +118,14 @@ struct UserCollection: Codable, Identifiable, Equatable {
             if let parsed = try? FeedSource.parse("x/\(name)") { return parsed }
             return .xFetish(XFetishAlbums.Target(model: name, videos: [], albums: []))
         }
-        if isRedditPosts { return nil }
+        if isRedditPosts || isXMegaDrive { return nil }
         return isSubreddit ? .subreddit(name) : .user(name)
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, isSubreddit, isSaved, isXFetish, isRedGifs, isTwitter, isTwitterSaved, isTikTok, isTikTokVideo, isTikTokSaved, isInstagram, isRedGifsTag, isRedGifsGif, isRedditPosts, archived, lastRun
+        case name, isSubreddit, isSaved, isXFetish, isRedGifs, isTwitter, isTwitterSaved, isTikTok, isTikTokVideo, isTikTokSaved, isInstagram, isRedGifsTag, isRedGifsGif, isRedditPosts, isXMegaDrive, archived, lastRun
     }
-    init(name: String, isSubreddit: Bool = false, isSaved: Bool = false, isXFetish: Bool = false, isRedGifs: Bool = false, isTwitter: Bool = false, isTwitterSaved: Bool = false, isTikTok: Bool = false, isTikTokVideo: Bool = false, isTikTokSaved: Bool = false, isInstagram: Bool = false, isRedGifsTag: Bool = false, isRedGifsGif: Bool = false, isRedditPosts: Bool = false, archived: Bool = false, lastRun: Date? = nil) {
+    init(name: String, isSubreddit: Bool = false, isSaved: Bool = false, isXFetish: Bool = false, isRedGifs: Bool = false, isTwitter: Bool = false, isTwitterSaved: Bool = false, isTikTok: Bool = false, isTikTokVideo: Bool = false, isTikTokSaved: Bool = false, isInstagram: Bool = false, isRedGifsTag: Bool = false, isRedGifsGif: Bool = false, isRedditPosts: Bool = false, isXMegaDrive: Bool = false, archived: Bool = false, lastRun: Date? = nil) {
         self.name = name
         self.isSubreddit = isSubreddit
         self.isSaved = isSaved
@@ -135,6 +140,7 @@ struct UserCollection: Codable, Identifiable, Equatable {
         self.isRedGifsTag = isRedGifsTag
         self.isRedGifsGif = isRedGifsGif
         self.isRedditPosts = isRedditPosts
+        self.isXMegaDrive = isXMegaDrive
         self.archived = archived
         self.lastRun = lastRun
     }
@@ -154,6 +160,7 @@ struct UserCollection: Codable, Identifiable, Equatable {
         isRedGifsTag = try container.decodeIfPresent(Bool.self, forKey: .isRedGifsTag) ?? false
         isRedGifsGif = try container.decodeIfPresent(Bool.self, forKey: .isRedGifsGif) ?? false
         isRedditPosts = try container.decodeIfPresent(Bool.self, forKey: .isRedditPosts) ?? false
+        isXMegaDrive = try container.decodeIfPresent(Bool.self, forKey: .isXMegaDrive) ?? false
         archived = try container.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         lastRun = try container.decodeIfPresent(Date.self, forKey: .lastRun)
     }
@@ -178,6 +185,7 @@ struct UserCollection: Codable, Identifiable, Equatable {
         case .tiktokSaved(let name): self.init(name: name, isTikTokSaved: true)
         case .instagramUser(let name): self.init(name: name, isInstagram: true)
         case .redditPosts: self.init(name: "posts", isRedditPosts: true)
+        case .xMegaDrive: self.init(name: "videos", isXMegaDrive: true)
         }
     }
 }
@@ -489,6 +497,9 @@ final class Downloader {
     /// Source effective : le sélecteur complète les noms nus, le texte explicite gagne sinon.
     var resolvedSource: FeedSource? {
         if sourceKind == "saved" || sourceKind == "ts" || sourceKind == "tws" { return nil }
+        if username.lowercased().contains("xmegadrive.com") {
+            return try? FeedSource.parse(username)
+        }
         // `tw` accepte `@pseudo` et une adresse `x.com/pseudo` collée telle
         // quelle ; le préfixe ne doit pas être ajouté dans ces cas.
         if sourceKind == "tw" {
@@ -720,6 +731,11 @@ final class Downloader {
     /// pour que « Reprendre » relise cette vidéo-là et non une adresse morte.
     static let tikTokVideoSelectionKey = "tikTokVideoSelection.ttv/videos"
 
+    /// Même besoin pour les vidéos XMegaDrive isolées (`xmd/videos`).
+    private static func xMegaDriveSelectionKey(_ canonical: String) -> String {
+        "xMegaDriveSelection.\(canonical)"
+    }
+
     private func display(_ collection: UserCollection) {
         if collection.isSaved { sourceKind = "saved" }
         else if collection.isTwitter { sourceKind = "tw" }
@@ -727,12 +743,14 @@ final class Downloader {
         else if collection.isTikTokSaved { sourceKind = "ts" }
         else if collection.isTikTok || collection.isTikTokVideo { sourceKind = "tt" }
         else if collection.isInstagram { sourceKind = "ig" }
-        else if collection.isXFetish { sourceKind = "x" }
+        else if collection.isXFetish || collection.isXMegaDrive { sourceKind = "x" }
         else if collection.isRedGifs || collection.isRedGifsTag || collection.isRedGifsGif { sourceKind = "rg" }
         else if collection.isSubreddit || collection.isRedditPosts { sourceKind = "r" }
         else { sourceKind = "u" }
         if collection.isXFetish, (collection.name == "videos" || collection.name == "albums") {
             username = UserDefaults.standard.string(forKey: Self.xFetishSelectionKey(collection.id)) ?? ""
+        } else if collection.isXMegaDrive {
+            username = UserDefaults.standard.string(forKey: Self.xMegaDriveSelectionKey(collection.id)) ?? ""
         } else if collection.isRedditPosts {
             username = UserDefaults.standard.string(forKey: Self.redditSelectionKey(collection.id)) ?? ""
         } else if collection.isTikTokVideo {
@@ -792,6 +810,7 @@ final class Downloader {
                 case .tiktokSaved(let name): sourceKind = "ts"; tikTokSavedAccount = name
                 case .instagramUser(let name): sourceKind = "ig"; username = name
                 case .redditPosts: sourceKind = "r"; username = UserDefaults.standard.string(forKey: Self.redditSelectionKey(source.id)) ?? ""
+                case .xMegaDrive: sourceKind = "x"; username = UserDefaults.standard.string(forKey: Self.xMegaDriveSelectionKey(source.id)) ?? ""
                 }
             } else {
                 username = last
@@ -827,6 +846,8 @@ final class Downloader {
                 discovered.append(UserCollection(name: sub, isSubreddit: true))
             } else if folder == "reddit.posts" {
                 discovered.append(UserCollection(name: "posts", isRedditPosts: true))
+            } else if folder == "xmd.videos" {
+                discovered.append(UserCollection(name: "videos", isXMegaDrive: true))
             } else if folder.hasPrefix("redgifs.tag."), let tag = try? RedgifsAPI.tag(String(folder.dropFirst(12))) {
                 discovered.append(UserCollection(name: tag, isRedGifsTag: true))
             } else if folder.hasPrefix("redgifs.gif."), let id = RedgifsAPI.gifID(String(folder.dropFirst(12))) {
@@ -907,6 +928,7 @@ final class Downloader {
             case .tiktokSaved(let name): sourceKind = "ts"; tikTokSavedAccount = name
             case .instagramUser(let name): sourceKind = "ig"; username = name
             case .redditPosts: sourceKind = "r"; username = UserDefaults.standard.string(forKey: Self.redditSelectionKey(source.id)) ?? ""
+            case .xMegaDrive: sourceKind = "x"; username = UserDefaults.standard.string(forKey: Self.xMegaDriveSelectionKey(source.id)) ?? ""
             }
         } else {
             username = id
@@ -1586,6 +1608,8 @@ final class Downloader {
         let postLink: String?
         let headers: [String: String]?
         var xFetishVideo: XFetishVideos.Video? = nil
+        var xMegaDriveVideo: XMegaDriveVideos.Video? = nil
+        var xMegaDriveResolved: XMegaDriveVideos.ResolvedVideo? = nil
         /// Miroirs CDN d'un média TikTok : essayés dans l'ordre quand
         /// l'adresse primaire est refusée (HTTP 403).
         var mirrors: [URL] = []
@@ -1628,6 +1652,7 @@ final class Downloader {
                 || lowerUser.contains("x.com/")
                 || lowerUser.contains("twitter.com/")
                 || lowerUser.contains("x-fetish.tube")
+                || lowerUser.contains("xmegadrive.com")
                 || lowerUser.contains("reddit.com/")
                 || lowerUser.contains("redd.it/")
             let text = skipPrefix ? username : "\(sourceKind)/\(username)"
@@ -1681,6 +1706,11 @@ final class Downloader {
                 UserDefaults.standard.set(username, forKey: Self.xFetishSelectionKey(canonical))
             }
             try await runXFetish(target: target, canonical: canonical, folder: folder)
+            return
+        }
+        if case .xMegaDrive(let target) = source {
+            UserDefaults.standard.set(username, forKey: Self.xMegaDriveSelectionKey(canonical))
+            try await runXMegaDrive(target: target, canonical: canonical, folder: folder)
             return
         }
         // Comptes X : fil `/media` ou signets du compte connecté, reprise au
@@ -2141,6 +2171,79 @@ final class Downloader {
             let kept = (try? CollectionFiles.scan(folder).files.count) ?? files.count
             errorMessage = L("\(failed) médias inaccessibles ou non enregistrés.\n\(kept) médias conservés.",
                              "\(failed) media unavailable or unsaved.\n\(kept) media files kept.")
+            return
+        }
+        status = count == 0 ? L("Aucun nouveau média accessible", "No new accessible media")
+                            : L("\(count) médias téléchargés", "\(count) media downloaded")
+    }
+
+    /// Vidéos XMegaDrive collées (`/videos/<slug>/`) : chaque page est lue pour
+    /// sélectionner la variante MP4 de meilleure qualité disponible, puis
+    /// téléchargée avec dédoublonnage par `xmd-<video_id>`.
+    private func runXMegaDrive(target: XMegaDriveVideos.Target, canonical: String, folder: URL) async throws {
+        var seenMedia = Set<Media>()
+        var usedFilenames = Set<String>()
+        var preparedCount = 0
+        let savedIDs = Set(try CollectionFiles.scan(folder).files.compactMap {
+            FilenamePolicy.xMegaDriveMediaID(inFileName: $0.lastPathComponent)
+        })
+        var mediaOverrides: [String: [Media]] = [:]
+        var resolvedMap: [String: (video: XMegaDriveVideos.Video, resolved: XMegaDriveVideos.ResolvedVideo)] = [:]
+        var posts: [Post] = []
+        var seenIDs = Set<String>()
+
+        for video in target.videos {
+            try Task.checkCancellation()
+            status = L("Lecture de la vidéo XMegaDrive…", "Reading XMegaDrive video…")
+            let headers = XMegaDriveAPI.headers(referer: video.url, accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            let pageData: Data
+            do {
+                pageData = try await network.data(video.url, headers: headers)
+            } catch {
+                if case NetworkError.refused(let code) = error, code == 404 || code == 410 {
+                    LogCenter.info(L("Vidéo XMegaDrive introuvable, ignorée : \(video.slug).", "XMegaDrive video not found, skipped: \(video.slug)."))
+                    failed += 1
+                    continue
+                }
+                throw error
+            }
+            let resolved: XMegaDriveVideos.ResolvedVideo
+            do {
+                resolved = try XMegaDriveVideos.parsePlayer(pageData, fallback: video)
+            } catch {
+                LogCenter.err(L("Page XMegaDrive illisible : \(video.slug).", "Unreadable XMegaDrive page: \(video.slug)."))
+                failed += 1
+                continue
+            }
+            let id = "xmd-\(resolved.videoID.lowercased())"
+            guard seenIDs.insert(id).inserted else { continue }
+            guard !savedIDs.contains(id) else {
+                LogCenter.info(L("Vidéo XMegaDrive déjà présente : \(id).", "XMegaDrive video already saved: \(id)."))
+                continue
+            }
+            LogCenter.info(L("XMegaDrive : qualité \(resolved.bestLabel) retenue pour \(resolved.title).",
+                             "XMegaDrive: selected \(resolved.bestLabel) quality for \(resolved.title)."))
+            resolvedMap[id] = (video: video, resolved: resolved)
+            mediaOverrides[id] = [.direct(video.url)]
+            posts.append(Post(id: id, title: resolved.title, html: "", link: video.url.absoluteString))
+        }
+
+        let downloads = try await prepareDownloads(posts, folder: folder,
+            seenMedia: &seenMedia, usedFilenames: &usedFilenames,
+            author: canonical, mediaOverrides: mediaOverrides, xMegaDriveVideos: resolvedMap)
+        beginTransferUnit(total: downloads.count)
+        try await executeDownloads(downloads, &preparedCount)
+        if let index = collections.firstIndex(where: { $0.id == canonical }) {
+            collections[index].lastRun = Date()
+            saveCollections()
+        }
+        recordLastRunCount(canonical)
+        LogCenter.info(L("XMegaDrive : \(preparedCount) médias préparés.", "XMegaDrive: \(preparedCount) media prepared."))
+        if failed > 0 {
+            status = ""
+            let kept = (try? CollectionFiles.scan(folder).files.count) ?? files.count
+            errorMessage = L("\(failed) vidéos inaccessibles ou non enregistrées.\n\(kept) médias conservés.",
+                             "\(failed) videos unavailable or unsaved.\n\(kept) media files kept.")
             return
         }
         status = count == 0 ? L("Aucun nouveau média accessible", "No new accessible media")
@@ -3929,7 +4032,8 @@ final class Downloader {
                                    mediaHeaders: [String: [String: String]] = [:],
                                    mediaMirrors: [String: [URL]] = [:],
                                    mediaExtensions: [String: String] = [:],
-                                   xFetishVideos: [String: XFetishVideos.Video] = [:]) async throws -> [Download] {
+                                   xFetishVideos: [String: XFetishVideos.Video] = [:],
+                                   xMegaDriveVideos: [String: (video: XMegaDriveVideos.Video, resolved: XMegaDriveVideos.ResolvedVideo)] = [:]) async throws -> [Download] {
         try await prepareDownloadsWithStats(
             posts,
             folder: folder,
@@ -3940,7 +4044,8 @@ final class Downloader {
             mediaHeaders: mediaHeaders,
             mediaMirrors: mediaMirrors,
             mediaExtensions: mediaExtensions,
-            xFetishVideos: xFetishVideos
+            xFetishVideos: xFetishVideos,
+            xMegaDriveVideos: xMegaDriveVideos
         ).downloads
     }
 
@@ -3952,7 +4057,8 @@ final class Downloader {
                                             mediaHeaders: [String: [String: String]] = [:],
                                             mediaMirrors: [String: [URL]] = [:],
                                             mediaExtensions: [String: String] = [:],
-                                            xFetishVideos: [String: XFetishVideos.Video] = [:]) async throws -> (downloads: [Download], skippedExisting: Int) {
+                                            xFetishVideos: [String: XFetishVideos.Video] = [:],
+                                            xMegaDriveVideos: [String: (video: XMegaDriveVideos.Video, resolved: XMegaDriveVideos.ResolvedVideo)] = [:]) async throws -> (downloads: [Download], skippedExisting: Int) {
         let remote = activeRemoteIndex
         var galleryLists: [String: [Media]] = [:]
         var skippedRemoteGalleryPostIDs = Set<String>()
@@ -4020,7 +4126,8 @@ final class Downloader {
                 // n'est jamais demandé au réseau. Le post reste « vu », sinon un
                 // filtre exigeant ferait relire tout le flux à chaque lancement.
                 if filter.isActive {
-                    let kind = Self.mediaKind(for: item, xFetishVideo: xFetishVideos[post.id] != nil)
+                    let isDirectVideoPage = xFetishVideos[post.id] != nil || xMegaDriveVideos[post.id] != nil
+                    let kind = Self.mediaKind(for: item, xFetishVideo: isDirectVideoPage)
                     guard filter.allows(kind: kind, title: post.title, publishedAt: post.publishedAt) else {
                         skippedFilter += 1
                         continue
@@ -4031,7 +4138,7 @@ final class Downloader {
                 // `pbs.twimg.com/media/<id>.jpg` peut être servie en `png` ou
                 // `webp` : le chemin reste donc la seule source fiable ici, et
                 // une extension vide se replie sur `jpg`.
-                if xFetishVideos[post.id] != nil { ext = "mp4" }
+                if xFetishVideos[post.id] != nil || xMegaDriveVideos[post.id] != nil { ext = "mp4" }
                 // Une URL vidéo TikTok ne porte pas son format dans le chemin :
                 // la nature du média décide, sinon l'extension retomberait sur
                 // `jpg` pour une vidéo.
@@ -4056,7 +4163,7 @@ final class Downloader {
                 let destination = folder.appendingPathComponent(filename)
                 let digest = SHA256.hash(data: Data(item.key.utf8)).map { String(format: "%02x", $0) }.joined()
                 let legacyDestination = folder.appendingPathComponent(digest).appendingPathExtension(ext)
-                let singleRedditPostID = (media.count == 1 && mediaOverrides[post.id] == nil && xFetishVideos[post.id] == nil) ? post.id : nil
+                let singleRedditPostID = (media.count == 1 && mediaOverrides[post.id] == nil && xFetishVideos[post.id] == nil && xMegaDriveVideos[post.id] == nil) ? post.id : nil
                 let isOnRemote = remote?.containsCandidateFile(
                     fileName: filename,
                     redditSinglePostID: singleRedditPostID,
@@ -4080,7 +4187,8 @@ final class Downloader {
                     // publication, qui est ici l'identifiant de post : la
                     // recherche par URL ne trouvait rien et les en-têtes
                     // anti-hotlink (UA, Referer) n'étaient jamais attachés.
-                    downloads.append(Download(media: item, destination: destination, postDate: post.publishedAt, author: author, postLink: postLink, headers: mediaHeaders[post.id], xFetishVideo: xFetishVideos[post.id], mirrors: mediaMirrors[post.id] ?? []))
+                    let xmdEntry = xMegaDriveVideos[post.id]
+                    downloads.append(Download(media: item, destination: destination, postDate: post.publishedAt, author: author, postLink: postLink, headers: mediaHeaders[post.id], xFetishVideo: xFetishVideos[post.id], xMegaDriveVideo: xmdEntry?.video, xMegaDriveResolved: xmdEntry?.resolved, mirrors: mediaMirrors[post.id] ?? []))
                 }
             }
         }
@@ -4195,7 +4303,7 @@ final class Downloader {
     private func recordFailure(_ item: Download) {
         guard let canonical = currentCanonical, let folder = currentFolder else { return }
         let sourceURL: String?
-        if item.xFetishVideo != nil {
+        if item.xFetishVideo != nil || item.xMegaDriveVideo != nil {
             sourceURL = nil
         } else if case .direct(let url) = item.media {
             sourceURL = url.absoluteString
@@ -4307,6 +4415,21 @@ final class Downloader {
                         Task { @MainActor in self.recordVideoProgress(progressID, received: received, total: total) }
                     })
             })
+            metadataEmbedded = false
+        } else if let video = item.xMegaDriveVideo {
+            transferUnit?.inFlight[progressID] = 0
+            let pageHeaders = XMegaDriveAPI.headers(referer: video.url, accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            let videoHeaders = XMegaDriveAPI.headers(referer: video.url, accept: XMegaDriveAPI.videoAccept)
+            let downloaded = try await XMegaDriveVideos.download(video, initial: item.xMegaDriveResolved, page: { url in
+                try await self.network.data(url, headers: pageHeaders)
+            }, transfer: { url, attempt in
+                let segments = attempt == 0 ? self.sessionSegments : 1
+                return try await self.network.downloadXMegaDriveVideo(url, segments: segments, headers: videoHeaders,
+                    progress: { received, total in
+                        Task { @MainActor in self.recordVideoProgress(progressID, received: received, total: total) }
+                    })
+            })
+            temporary = downloaded.file
             metadataEmbedded = false
         } else {
             let resolved = try await resolveAndDownload(
@@ -4679,6 +4802,9 @@ final class Downloader {
 
         case .redditPosts(let target):
             return target.posts.map { .redditPost(id: $0.id, title: "") }
+
+        case .xMegaDrive:
+            return []
 
         case .redgifsUser(let username):
             let response = try await fetchRedgifsUserPage(username: username, page: 1)

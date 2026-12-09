@@ -72,6 +72,9 @@ public enum FeedSource: Hashable, Sendable {
     /// Posts Reddit isolés, désignés par leur adresse et non par un flux.
     /// Une sélection ne parcourt aucun catalogue : seuls ces posts sont lus.
     case redditPosts(RedditPostRef.Target)
+    /// Vidéos XMegaDrive isolées (`https://www.xmegadrive.com/videos/<slug>/`),
+    /// téléchargées dans la meilleure qualité disponible.
+    case xMegaDrive(XMegaDriveVideos.Target)
 
     /// Tri disponible pour les subreddits. `top` utilise `t=month` côté serveur.
     public static let subredditSorts = ["new", "hot", "top"]
@@ -165,6 +168,13 @@ public enum FeedSource: Hashable, Sendable {
                 return .xFetish(target)
             }
         }
+        // Adresse XMegaDrive (`/videos/<slug>/`), seule ou en sélection.
+        if lower.hasPrefix("xmd/") {
+            return try .xMegaDrive(XMegaDriveVideos.parseTarget(String(trimmed.dropFirst(4))))
+        }
+        if lower.contains("xmegadrive.com") {
+            return try .xMegaDrive(XMegaDriveVideos.parseTarget(trimmed))
+        }
         // Adresse Reddit d'un post isolé, seule ou en sélection.
         if lower.contains("reddit.com/") || lower.contains("redd.it/") {
             if let target = try? RedditPostRef.parseTarget(trimmed) {
@@ -239,6 +249,7 @@ public enum FeedSource: Hashable, Sendable {
         // Préfixe distinct de `r/` : sans lui, une sélection de posts et un
         // subreddit nommé « posts » partageraient identifiant et dossier.
         case .redditPosts: return "reddit/posts"
+        case .xMegaDrive: return "xmd/videos"
         }
     }
 
@@ -247,6 +258,7 @@ public enum FeedSource: Hashable, Sendable {
         case .saved: return "Saved"
         case .twitterSaved: return L("Sauvegardés X", "X saved")
         case .tiktokVideo: return "Tiktok - Videos"
+        case .xMegaDrive: return "XMegaDrive"
         default: return id
         }
     }
@@ -275,6 +287,7 @@ public enum FeedSource: Hashable, Sendable {
         case .tiktokSaved(let name): return "ts.\(name)"
         case .instagramUser(let name): return "ig.\(name)"
         case .redditPosts: return "reddit.posts"
+        case .xMegaDrive: return "xmd.videos"
         }
     }
 
@@ -357,6 +370,9 @@ public enum FeedSource: Hashable, Sendable {
         case .redditPosts(let target):
             // Sélection de posts : l'URL de départ ne sert qu'à l'affichage.
             return target.posts.first?.url ?? URL(string: "https://www.reddit.com/")!
+        case .xMegaDrive(let target):
+            // Vidéos XMegaDrive isolées : l'URL de départ ne sert qu'à l'affichage.
+            return target.videos.first?.url ?? XMegaDriveAPI.siteRoot
         }
     }
 }

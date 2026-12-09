@@ -35,13 +35,15 @@ public enum XFetishRangeDownload {
     }
 
     static func allows(_ url: URL) -> Bool {
-        url.scheme == "https" && XFetishAPI.isXFetish(url) && url.user == nil && url.password == nil
+        url.scheme == "https" && (XFetishAPI.isXFetish(url) || XMegaDriveAPI.isXMegaDrive(url))
+            && url.user == nil && url.password == nil
             && (url.port == nil || url.port == 443)
     }
 
     public static func allowsStorage(_ url: URL) -> Bool {
         guard allows(url), let host = url.host?.lowercased() else { return false }
-        return host.hasPrefix("storage") && host.hasSuffix(".x-fetish.tube")
+        if host.hasPrefix("storage") && host.hasSuffix(".x-fetish.tube") { return true }
+        return host.hasPrefix("video") && host.hasSuffix(".xmegadrive.com")
     }
 
     static func contentRange(_ value: String?) -> (range: ClosedRange<Int64>, total: Int64)? {

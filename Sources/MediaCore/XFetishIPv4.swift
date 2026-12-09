@@ -37,7 +37,10 @@ public enum XFetishIPv4 {
     /// Routes signées que le site fait échanger contre une URL de stockage.
     public static func isSignedMediaRoute(_ url: URL) -> Bool {
         let path = url.path.lowercased()
-        return XFetishAPI.isXFetish(url) && (path.contains("/get_image/") || path.contains("/get_file/"))
+        if XFetishAPI.isXFetish(url) {
+            return path.contains("/get_image/") || path.contains("/get_file/")
+        }
+        return XMegaDriveAPI.isXMegaDrive(url) && path.contains("/get_file/")
     }
 
     /// Signed image routes require the original escaping and trailing slash.
@@ -119,12 +122,13 @@ public enum XFetishIPv4 {
         let target = try requestTarget(for: media)
         let accept = media.path.lowercased().contains("/get_file/")
             ? XFetishAPI.videoAccept : XFetishAPI.imageAccept
+        let origin = XMegaDriveAPI.isXMegaDrive(media) ? "https://www.xmegadrive.com" : "https://x-fetish.tube"
         let requestLines = [
             "GET \(target) HTTP/1.1",
             "Host: \(host)",
             "User-Agent: \(userAgent)",
             "Referer: \(referer)",
-            "Origin: https://x-fetish.tube",
+            "Origin: \(origin)",
             "Accept: \(accept)",
             "Connection: close",
             "", "",

@@ -7,14 +7,19 @@ import Network
 public enum XFetishIPv4Pages {
     private static let maxResponseBytes = 8_000_000
 
+    private static func allowsHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        return lower == "x-fetish.tube" || lower == "www.xmegadrive.com" || lower == "xmegadrive.com"
+    }
+
     static func requestData(for url: URL, headers: [String: String]) throws -> Data {
-        guard url.scheme == "https", url.host?.lowercased() == "x-fetish.tube",
+        guard url.scheme == "https", let host = url.host, allowsHost(host),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             throw XFetishIPv4Error.invalidResponse
         }
         let path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
         let target = path + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
-        var lines = ["GET \(target) HTTP/1.1", "Host: x-fetish.tube"]
+        var lines = ["GET \(target) HTTP/1.1", "Host: \(host.lowercased())"]
         for field in ["User-Agent", "Referer", "Origin", "Accept", "X-Requested-With"] {
             if let value = headers.first(where: { $0.key.caseInsensitiveCompare(field) == .orderedSame })?.value {
                 guard !value.contains("\r"), !value.contains("\n") else { throw XFetishIPv4Error.invalidResponse }
@@ -93,7 +98,7 @@ public enum XFetishIPv4Pages {
 
     public static func data(for url: URL, headers: [String: String]) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
-        guard let host = url.host, host.lowercased() == "x-fetish.tube" else {
+        guard let host = url.host, allowsHost(host) else {
             throw XFetishIPv4Error.invalidResponse
         }
         let request = try requestData(for: url, headers: headers)

@@ -80,6 +80,26 @@ public enum FilenamePolicy {
         return prefix + parts.joined(separator: "-")
     }
 
+    /// Clé stable d'une vidéo XMegaDrive enregistrée (`xmd-<video_id>`).
+    /// Les titres peuvent varier : le parcours compare cette clé plutôt que le
+    /// nom complet pour éviter de retélécharger une vidéo déjà présente.
+    public static func xMegaDriveMediaID(inFileName filename: String) -> String? {
+        let file = URL(fileURLWithPath: filename)
+        guard ["mp4", "mov", "m4v"].contains(file.pathExtension.lowercased()) else { return nil }
+        let stem = file.deletingPathExtension().lastPathComponent
+        let rawKey: String
+        if stem.hasPrefix("xmd-") {
+            rawKey = String(stem.dropFirst(4))
+        } else if let marker = stem.range(of: " - xmd-", options: .backwards) {
+            rawKey = String(stem[marker.upperBound...])
+        } else {
+            return nil
+        }
+        guard !rawKey.isEmpty,
+              rawKey.range(of: "^[0-9A-Za-z_-]{1,300}$", options: .regularExpression) != nil else { return nil }
+        return "xmd-" + rawKey.lowercased()
+    }
+
     /// Recover the immutable media key of an X file. Titles change and a
     /// post can hold several media, so the scan compares this key rather than
     /// the whole filename. Images use `xm-<mediaId>`, videos and animated GIFs

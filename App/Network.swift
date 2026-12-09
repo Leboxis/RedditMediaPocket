@@ -79,6 +79,12 @@ final class Network {
             for (field, value) in defaults where !provided.contains(field.lowercased()) {
                 request.setValue(value, forHTTPHeaderField: field)
             }
+        } else if XMegaDriveAPI.isXMegaDrive(url) {
+            let defaults = XMegaDriveAPI.headers()
+            let provided = Set((headers ?? [:]).keys.map { $0.lowercased() })
+            for (field, value) in defaults where !provided.contains(field.lowercased()) {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
         }
         // Reddit : `/user/<pseudo>/submitted.json` passe avec UA + Cookie, mais
         // `/r/<sub>/<tri>.json` répond « blocked by network security » (403)
@@ -231,9 +237,12 @@ final class Network {
             return (cached.data, [:])
         }
         // Album and video pages hand out signed get_image / get_file routes.
-        let isXFetishSite = url.host?.lowercased() == "x-fetish.tube"
+        let lowerHost = url.host?.lowercased()
+        let isXFetishSite = lowerHost == "x-fetish.tube"
         let isXFetishVideoPage = isXFetishSite && url.path.hasPrefix("/video/")
-        let isXFetishSignedPage = isXFetishVideoPage || (isXFetishSite && url.path.hasPrefix("/albums/"))
+        let isXMegaDriveVideoPage = (lowerHost == "www.xmegadrive.com" || lowerHost == "xmegadrive.com")
+            && url.path.hasPrefix("/videos/")
+        let isSignedIPv4Page = isXFetishVideoPage || isXMegaDriveVideoPage || (isXFetishSite && url.path.hasPrefix("/albums/"))
         var effectiveHeaders = headers ?? [:]
         if isXFetishVideoPage { effectiveHeaders["Accept"] = XFetishAPI.videoAccept }
         let req = try await request(url, bearer: bearer, headers: effectiveHeaders, body: body)
@@ -242,10 +251,10 @@ final class Network {
         LogCenter.net("\(body == nil ? "GET" : "POST") \(LogDiagnostics.requestSummary(url))…")
         let result: (Data, URLResponse)
         do {
-            if isXFetishSignedPage {
+            if isSignedIPv4Page {
                 // Fetching them over IPv4 keeps their source address consistent
                 // with the signed route and the IPv4-only storage host.
-                LogCenter.net("X-Fetish : page en IPv4…")
+                LogCenter.net("\(isXMegaDriveVideoPage ? "XMegaDrive" : "X-Fetish") : page en IPv4…")
                 let (body, response) = try await XFetishIPv4Pages.data(for: url,
                     headers: req.allHTTPHeaderFields ?? [:])
                 result = (body, response)
@@ -334,12 +343,13 @@ final class Network {
             // signée en IPv6 alors que son jeton est lié à l'adresse IPv4.
             let storage: URL?
             do {
+                let defaultReferer = XMegaDriveAPI.isXMegaDrive(url) ? "https://www.xmegadrive.com/" : "https://x-fetish.tube/"
                 let referer = headers?.first(where: { $0.key.lowercased() == "referer" })?.value
-                    ?? "https://x-fetish.tube/"
+                    ?? defaultReferer
                 storage = try await XFetishIPv4.storageURL(for: url, userAgent: XFetishAPI.userAgent, referer: referer)
             } catch {
                 if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
-                LogCenter.err(L("IPv4 X-Fetish indisponible, repli URLSession : \(error.localizedDescription).", "X-Fetish IPv4 unavailable, URLSession fallback: \(error.localizedDescription)."))
+                LogCenter.err(L("IPv4 indisponible, repli URLSession : \(error.localizedDescription).", "IPv4 unavailable, URLSession fallback: \(error.localizedDescription)."))
                 storage = nil
             }
             if let storage {
@@ -429,6 +439,48 @@ final class Network {
         let req = try await request(storage, bearer: nil, headers: headers)
         let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
         LogCenter.net(L("Vidéo X-Fetish : jusqu’à \(segments) morceaux HTTP.", "X-Fetish video: up to \(segments) HTTP ranges."))
+        do {
+            try await XFetishRangeDownload.download(req, to: output, segments: segments, progress: progress)
+            try Task.checkCancellation()
+            guard generation == requestGeneration else { throw CancellationError() }
+            return output
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            if case XFetishRangeDownload.Failure.http(let response) = error {
+                try check(response, requestedURL: storage)
+            }
+            throw error
+        }
+    }
+
+    /// Vidéo XMegaDrive : échange `get_file` en IPv4 (le stockage `video*.xmegadrive.com`
+    /// est IPv4-only) puis téléchargement multi-segments avec repli connexion unique.
+    func downloadXMegaDriveVideo(_ url: URL, segments: Int, headers: [String: String],
+                                 progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URL {
+        guard XFetishIPv4.isSignedMediaRoute(url), url.path.hasPrefix("/get_file/") else {
+            throw XMegaDriveVideoError.invalidPlayer
+        }
+        let generation = requestGeneration
+        _ = try await request(url, bearer: nil, headers: headers)
+        transfers += 1
+        defer { transfers -= 1 }
+        let storage: URL
+        do {
+            storage = try await XFetishIPv4.storageURL(for: url, userAgent: XMegaDriveAPI.userAgent,
+                referer: headers["Referer"] ?? "https://www.xmegadrive.com/")
+        } catch XFetishIPv4Error.unexpectedStatus(let code) {
+            if code == 429 { throw NetworkError.limited(service: "XMegaDrive", until: nil) }
+            throw NetworkError.refused(code)
+        }
+        try Task.checkCancellation()
+        guard generation == requestGeneration else { throw CancellationError() }
+        guard XFetishRangeDownload.allowsStorage(storage) else {
+            LogCenter.net(L("Vidéo XMegaDrive : hôte inattendu, repli connexion unique.", "XMegaDrive video: unexpected host, single-connection fallback."))
+            return try await download(storage, headers: headers)
+        }
+        let req = try await request(storage, bearer: nil, headers: headers)
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
+        LogCenter.net(L("Vidéo XMegaDrive : jusqu’à \(segments) morceaux HTTP.", "XMegaDrive video: up to \(segments) HTTP ranges."))
         do {
             try await XFetishRangeDownload.download(req, to: output, segments: segments, progress: progress)
             try Task.checkCancellation()

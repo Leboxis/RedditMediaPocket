@@ -168,6 +168,18 @@ final class SafeRedirects: NSObject, URLSessionTaskDelegate {
                 if redirected.value(forHTTPHeaderField: "Origin") == nil {
                     redirected.setValue(current?.value(forHTTPHeaderField: "Origin") ?? "https://x-fetish.tube", forHTTPHeaderField: "Origin")
                 }
+            } else if XMegaDriveAPI.isXMegaDrive(url) {
+                let current = task.currentRequest ?? task.originalRequest
+                if redirected.value(forHTTPHeaderField: "Referer") == nil,
+                   let referer = current?.value(forHTTPHeaderField: "Referer") {
+                    redirected.setValue(referer, forHTTPHeaderField: "Referer")
+                }
+                if redirected.value(forHTTPHeaderField: "Referer") == nil {
+                    redirected.setValue("https://www.xmegadrive.com/", forHTTPHeaderField: "Referer")
+                }
+                if redirected.value(forHTTPHeaderField: "Origin") == nil {
+                    redirected.setValue(current?.value(forHTTPHeaderField: "Origin") ?? "https://www.xmegadrive.com", forHTTPHeaderField: "Origin")
+                }
             }
             if let cookie = await RedditSession.shared.cookieHeader(for: url) {
                 redirected.setValue(cookie, forHTTPHeaderField: "Cookie")
