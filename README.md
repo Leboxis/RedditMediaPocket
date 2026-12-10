@@ -204,13 +204,15 @@ gh repo create Leboxis/RedditMediaPocket --public --source=. --remote=origin --p
 
 Cette commande crée un dépôt **public** : le code et les releases deviennent publics, ce qui permet à LiveContainer de télécharger l'IPA sans authentification GitHub. Aucun média téléchargé n'est envoyé à GitHub. Une autre possibilité est de créer le dépôt avec un README depuis GitHub et de communiquer son URL pour y transférer le projet.
 
-Le premier push sur `main` lance `.github/workflows/build.yml` :
+Un push sur `main` lance `.github/workflows/build.yml`, sauf s'il ne touche que des fichiers `.md` ou `docs/` :
 
-1. Tests Swift des parseurs et tests Python du générateur JSON.
+1. Tests Swift des parseurs et tests Python du générateur JSON, en parallèle de la compilation.
 2. Génération du projet avec XcodeGen et compilation iPhone Release sans signature.
 3. Création de `Payload/RedditMediaPocket.app` puis de l'IPA.
 4. Génération d'un `apps.json` avec la vraie taille, la version et l'URL de l'IPA.
-5. Publication d'une release `v0.1.<numéro du run>` contenant IPA, JSON et icône.
+5. Publication d'une release `v0.1.<numéro du run>` contenant IPA, JSON et icône, une fois les vérifications réussies.
+
+Les tests unitaires iOS sur simulateur ne tournent que sur les pull requests et les lancements manuels : un push direct sur `main` n'est couvert que par les tests Swift et la vérification du backend Cloudflare.
 
 Le workflow utilise le `GITHUB_TOKEN` automatique avec `contents: write`. Aucun certificat Apple ni secret personnel n'est requis pour cette IPA invitée non signée. LiveContainer doit déjà être correctement installé et configuré. L'installation d'une IPA non signée dans iOS directement n'est pas prise en charge. Les politiques du compte GitHub peuvent limiter Actions ou la création des releases.
 

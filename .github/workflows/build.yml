@@ -2,15 +2,24 @@ name: Build and publish IPA
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ipa-${{ github.ref }}
-  cancel-in-progress: false
+  group: ipa-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  XCODEGEN_VERSION: '2.49.0'
 
 jobs:
   test-core:
@@ -23,7 +32,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .build
-          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Sources/MediaCore/**/*.swift', 'Tests/MediaCoreTests/**/*.swift') }}
+          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
           restore-keys: |
             spm-${{ runner.os }}-${{ runner.arch }}-
       - name: Test core parsers
@@ -33,18 +42,20 @@ jobs:
 
   test-ios:
     name: Tests unitaires iOS sur simulateur
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 25
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
       - uses: actions/checkout@v7
-      - name: Cache Homebrew (xcodegen)
-        uses: actions/cache@v5
-        with:
-          path: ~/Library/Caches/Homebrew
-          key: brew-xcodegen-${{ runner.os }}-${{ runner.arch }}
+      - name: Installer xcodegen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share"
+          cp "$RUNNER_TEMP/xcodegen/bin/xcodegen" "$HOME/.local/bin/"
+          cp -R "$RUNNER_TEMP/xcodegen/share/xcodegen" "$HOME/.local/share/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Cache projet Xcode et DerivedData (tests iOS)
         uses: actions/cache@v5
         with:
@@ -52,12 +63,11 @@ jobs:
             RedditMediaPocket.xcodeproj
             App/Assets.xcassets/AppIcon.appiconset
             build
-          key: xcode-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-${{ hashFiles('App/**', 'Sources/**', 'Tests/**', 'Package.swift') }}
+          key: xcode-test-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-${{ github.run_id }}
           restore-keys: |
-            xcode-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-
+            xcode-test-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-
       - name: Prepare Xcode project
         run: |
-          brew install xcodegen
           python3 scripts/make_icon.py
           # Régénère toujours (pour inclure les nouveaux fichiers) mais rend au
           # pbxproj son ancienne date si son contenu n'a pas changé : sinon
@@ -79,21 +89,19 @@ jobs:
 
   build-ipa:
     name: Build unsigned iPhone app
-    needs: [test-core, test-ios, backend]
     runs-on: macos-26
     timeout-minutes: 25
-    permissions:
-      contents: write
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
       - uses: actions/checkout@v7
-      - name: Cache Homebrew (xcodegen)
-        uses: actions/cache@v5
-        with:
-          path: ~/Library/Caches/Homebrew
-          key: brew-xcodegen-${{ runner.os }}-${{ runner.arch }}
+      - name: Installer xcodegen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share"
+          cp "$RUNNER_TEMP/xcodegen/bin/xcodegen" "$HOME/.local/bin/"
+          cp -R "$RUNNER_TEMP/xcodegen/share/xcodegen" "$HOME/.local/share/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Cache projet Xcode et DerivedData (IPA)
         uses: actions/cache@v5
         with:
@@ -101,12 +109,11 @@ jobs:
             RedditMediaPocket.xcodeproj
             App/Assets.xcassets/AppIcon.appiconset
             build
-          key: xcode-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-${{ hashFiles('App/**', 'Sources/**', 'Tests/**', 'Package.swift') }}
+          key: xcode-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-${{ github.run_id }}
           restore-keys: |
-            xcode-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-
+            xcode-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-
       - name: Prepare Xcode project
         run: |
-          brew install xcodegen
           python3 scripts/make_icon.py
           old="$RUNNER_TEMP/project.pbxproj"
           cp RedditMediaPocket.xcodeproj/project.pbxproj "$old" 2>/dev/null || true
@@ -134,33 +141,18 @@ jobs:
           python3 scripts/make_source.py --repo "$REPOSITORY" --version "0.2.${BUILD_NUMBER}" \
             --ipa dist/RedditMediaPocket.ipa --output dist/apps.json
           cp icon.png dist/icon.png
-      - name: Conserver le build pour les pull requests uniquement
-        # Sur main, les mêmes fichiers sont publiés comme release : les assets
-        # de release ne comptent pas dans le stockage d'artifacts. Les uploader
-        # en plus dupliquait l'IPA à chaque commit et remplissait le quota.
-        if: github.event_name == 'pull_request'
+      - name: Conserver le build pour la publication
+        # L'IPA est transmis au job de publication par artifact. Sur main, la
+        # rétention est réduite à un jour : la release est créée dans la foulée
+        # et les assets de release ne comptent pas dans le stockage d'artifacts.
         uses: actions/upload-artifact@v7
         with:
           name: RedditMediaPocket
-          retention-days: 2
+          retention-days: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           path: |
             dist/RedditMediaPocket.ipa
             dist/apps.json
             dist/icon.png
-      - name: Publish release
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_NUMBER: ${{ github.run_number }}
-        run: |
-          TAG="v0.2.${BUILD_NUMBER}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/RedditMediaPocket.ipa dist/apps.json dist/icon.png --clobber
-          else
-            gh release create "$TAG" dist/RedditMediaPocket.ipa dist/apps.json dist/icon.png \
-              --target "$GITHUB_SHA" --title "Reddit Media Pocket $TAG" \
-              --notes-file RELEASE_NOTES.md --latest
-          fi
 
   backend:
     name: Vérifier le backend Cloudflare
@@ -180,3 +172,39 @@ jobs:
         run: npm ci
       - name: Vérifier le typage du Worker
         run: npm run typecheck
+
+  publish:
+    name: Publier la release
+    needs: [test-core, test-ios, backend, build-ipa]
+    if: |
+      always()
+      && github.ref == 'refs/heads/main'
+      && github.event_name != 'pull_request'
+      && needs.test-core.result == 'success'
+      && needs.test-ios.result != 'failure'
+      && needs.test-ios.result != 'cancelled'
+      && needs.backend.result == 'success'
+      && needs.build-ipa.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: RedditMediaPocket
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          TAG="v0.2.${BUILD_NUMBER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/RedditMediaPocket.ipa dist/apps.json dist/icon.png --clobber
+          else
+            gh release create "$TAG" dist/RedditMediaPocket.ipa dist/apps.json dist/icon.png \
+              --target "$GITHUB_SHA" --title "Reddit Media Pocket $TAG" \
+              --notes-file RELEASE_NOTES.md --latest
+          fi
