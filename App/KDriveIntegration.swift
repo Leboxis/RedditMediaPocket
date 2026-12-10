@@ -113,13 +113,10 @@ private struct KDriveUploadOutcome {
 @Observable
 final class KDriveService {
     static let shared = KDriveService()
-    static let concurrentUploadsDefaultsKey = "kDriveConcurrentUploads"
+    static let concurrentUploadsDefaultsKey = KDriveUploadPolicy.concurrentUploadsDefaultsKey
 
     nonisolated static func currentConcurrentUploadLimit(defaults: UserDefaults = .standard) -> Int {
-        guard defaults.object(forKey: concurrentUploadsDefaultsKey) != nil else {
-            return KDriveUploadPolicy.maxConcurrentUploads
-        }
-        return KDriveUploadPolicy.clampedConcurrentUploads(defaults.integer(forKey: concurrentUploadsDefaultsKey))
+        KDriveUploadPolicy.currentConcurrentUploadLimit(defaults: defaults)
     }
 
     static var concurrentUploadLimit: Int {

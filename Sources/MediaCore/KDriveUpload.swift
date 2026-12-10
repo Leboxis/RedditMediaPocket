@@ -24,6 +24,17 @@ public enum KDriveUploadPolicy {
         uploadConcurrencyOptions.contains(value) ? value : maxConcurrentUploads
     }
 
+    /// Clé des réglages pour le nombre d'envois simultanés.
+    public static let concurrentUploadsDefaultsKey = "kDriveConcurrentUploads"
+
+    /// Nombre d'envois simultanés configuré, ramené à une valeur proposée.
+    public static func currentConcurrentUploadLimit(defaults: UserDefaults = .standard) -> Int {
+        guard defaults.object(forKey: concurrentUploadsDefaultsKey) != nil else {
+            return maxConcurrentUploads
+        }
+        return clampedConcurrentUploads(defaults.integer(forKey: concurrentUploadsDefaultsKey))
+    }
+
     /// Bornes du plafond de cadence réglable (60 à 600 req/min).
     public static let minPacingLimitPerMinute = 60
     public static let defaultPacingLimitPerMinute = 60

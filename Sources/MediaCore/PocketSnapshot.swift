@@ -506,7 +506,7 @@ public struct PocketSnapshot: Codable {
     }
 
     /// Représentation JSON pour le champ `data` de l'élément envoyé au serveur.
-    var jsonValue: JSONValue? {
+    public var jsonValue: JSONValue? {
         guard let donnees = try? JSONEncoder().encode(self),
               let objet = try? JSONSerialization.jsonObject(with: donnees) else { return nil }
         return JSONValue.depuis(objet)

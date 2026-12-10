@@ -69,15 +69,15 @@ final class KDriveRateLimitTests: XCTestCase {
     }
 
     func testConcurrentUploadLimitDefaultsAndClamping() {
-        XCTAssertEqual(KDriveService.currentConcurrentUploadLimit(defaults: defaults), 4)
+        XCTAssertEqual(KDriveUploadPolicy.currentConcurrentUploadLimit(defaults: defaults), 4)
 
         for option in [4, 6, 8, 10] {
-            defaults.set(option, forKey: KDriveService.concurrentUploadsDefaultsKey)
-            XCTAssertEqual(KDriveService.currentConcurrentUploadLimit(defaults: defaults), option)
+            defaults.set(option, forKey: KDriveUploadPolicy.concurrentUploadsDefaultsKey)
+            XCTAssertEqual(KDriveUploadPolicy.currentConcurrentUploadLimit(defaults: defaults), option)
         }
 
-        defaults.set(7, forKey: KDriveService.concurrentUploadsDefaultsKey)
-        XCTAssertEqual(KDriveService.currentConcurrentUploadLimit(defaults: defaults), 4)
+        defaults.set(7, forKey: KDriveUploadPolicy.concurrentUploadsDefaultsKey)
+        XCTAssertEqual(KDriveUploadPolicy.currentConcurrentUploadLimit(defaults: defaults), 4)
     }
 
     // MARK: - Plafond de cadence configurable

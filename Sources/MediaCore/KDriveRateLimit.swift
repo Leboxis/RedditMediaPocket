@@ -9,8 +9,8 @@ public final class KDriveRateLimitCenter {
     public static let pacingLimitDefaultsKey = "kDriveUploadPacingLimit"
 
     public private(set) var limitedUntil: Date?
-    private(set) var requestsLastMinute: Int = 0
-    private(set) var nextSlotDelay: TimeInterval = 0
+    public private(set) var requestsLastMinute: Int = 0
+    public private(set) var nextSlotDelay: TimeInterval = 0
 
     @ObservationIgnored private var pacer: SlidingWindowPacer
     private let defaults: UserDefaults
@@ -32,7 +32,7 @@ public final class KDriveRateLimitCenter {
         return defaults.bool(forKey: pacingEnabledDefaultsKey)
     }
 
-    nonisolated static func currentPacingLimit(defaults: UserDefaults = .standard) -> Int {
+    public nonisolated static func currentPacingLimit(defaults: UserDefaults = .standard) -> Int {
         if defaults.object(forKey: pacingLimitDefaultsKey) == nil {
             return KDriveUploadPolicy.defaultPacingLimitPerMinute
         }
@@ -71,7 +71,7 @@ public final class KDriveRateLimitCenter {
     /// À appeler après chaque réponse kDrive (listing, envoi, test…).
     /// Retient la fenêtre de rate limit (429 ou code d'erreur dédié) et
     /// lève l'état dès qu'une requête réussit après la fenêtre.
-    nonisolated static func register(response: HTTPURLResponse, body: Data?) {
+    public nonisolated static func register(response: HTTPURLResponse, body: Data?) {
         let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap { Double($0) }
         let statusCode = response.statusCode
         let isRateLimitBody = statusCode == 429 || Self.isRateLimitErrorCode(body)
@@ -84,7 +84,7 @@ public final class KDriveRateLimitCenter {
     /// : bloque jusqu'à ce qu'un créneau soit disponible dans la fenêtre
     /// glissante de pacing (si activée), ou que la fenêtre de rate limit
     /// imposée par le serveur (429 / `Retry-After`) soit passée.
-    nonisolated static func waitForRequestSlot() async {
+    public nonisolated static func waitForRequestSlot() async {
         while true {
             // Arrêt demandé : on sort tout de suite au lieu d'attendre le
             // créneau (le `try?` ci-dessous avale le CancellationError).
