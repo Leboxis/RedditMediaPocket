@@ -67,7 +67,7 @@ struct GalleryToolbar: View {
 
     private var sortMenu: some View {
         Menu {
-            ForEach(Downloader.GallerySort.allCases, id: \.self) { sort in
+            ForEach(GallerySort.allCases, id: \.self) { sort in
                 Button {
                     model.gallerySort = sort
                 } label: {
@@ -89,7 +89,7 @@ struct GalleryToolbar: View {
 
     private var kindMenu: some View {
         Menu {
-            ForEach(Downloader.GalleryKindFilter.allCases, id: \.self) { kind in
+            ForEach(GalleryKindFilter.allCases, id: \.self) { kind in
                 Button {
                     model.galleryKindFilter = kind
                 } label: {

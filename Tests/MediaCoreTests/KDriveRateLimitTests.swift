@@ -1,5 +1,6 @@
+import Foundation
 import XCTest
-@testable import RedditMediaPocket
+@testable import MediaCore
 
 final class KDriveRateLimitTests: XCTestCase {
     private var suiteName: String!

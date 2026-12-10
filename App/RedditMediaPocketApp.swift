@@ -9,6 +9,14 @@ import Combine
         AppLanguage.initialize()
         LegacyBackgroundCleanup.shared.runIfNeeded()
         SecretVault.shared.prechauffer()
+        // MediaCore publie ses messages, l'app décide où ils vont.
+        CoreLog.sink = { niveau, message in
+            switch niveau {
+            case .info: LogCenter.info(message)
+            case .network: LogCenter.net(message)
+            case .error: LogCenter.err(message)
+            }
+        }
     }
     var body: some Scene { WindowGroup { ContentView().environment(\.locale, Locale(identifier: language)) } }
 }

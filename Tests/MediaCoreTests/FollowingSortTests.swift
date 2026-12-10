@@ -1,5 +1,6 @@
+import Foundation
 import XCTest
-@testable import RedditMediaPocket
+@testable import MediaCore
 
 final class FollowingSortTests: XCTestCase {
     func testDefaultOrderIsKDriveFirst() {

@@ -1,44 +1,53 @@
 import Foundation
-import MediaCore
 
-extension Notification.Name {
+public extension Notification.Name {
     static let pocketDonneesDidChange = Notification.Name("pocketDonneesDidChange")
     /// Envoyée quand une copie distante vient d'être appliquée, pour recharger l'interface.
     static let pocketDonneesRestaurees = Notification.Name("pocketDonneesRestaurees")
 }
 
 /// État d'un compte Reddit suivi, tel qu'il est gardé sur le serveur.
-struct CompteSuiviEtat: Codable, Sendable, Equatable {
+public struct CompteSuiviEtat: Codable, Sendable, Equatable {
     /// Vrai quand l'utilisateur a validé la petite coche « déjà téléchargé ».
-    var marque: Bool = false
+    public var marque: Bool = false
     /// Fin du dernier parcours « Tout télécharger » réussi.
-    var dernierTelechargement: Date?
+    public var dernierTelechargement: Date?
     /// Fin du dernier envoi kDrive réussi.
-    var dernierUpload: Date?
+    public var dernierUpload: Date?
+
+    public init(
+        marque: Bool = false,
+        dernierTelechargement: Date? = nil,
+        dernierUpload: Date? = nil
+    ) {
+        self.marque = marque
+        self.dernierTelechargement = dernierTelechargement
+        self.dernierUpload = dernierUpload
+    }
 }
 
 /// Plateforme d'un compte suivi dans l'écran Suivis et la synchro Cloudflare.
-enum PlateformeSuivi: String, CaseIterable, Identifiable, Sendable {
+public enum PlateformeSuivi: String, CaseIterable, Identifiable, Sendable {
     case reddit
     case x
     case tiktok
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 }
 
 /// Stockage local des suivis (Reddit, X et TikTok) et de leurs états, séparé des coches historiques.
-enum SuiviStore {
-    static let cle = "following.etats"
-    static let cleListe = "following.liste"
-    static let cleMarques = "following.downloadedUsernames"
+public enum SuiviStore {
+    public static let cle = "following.etats"
+    public static let cleListe = "following.liste"
+    public static let cleMarques = "following.downloadedUsernames"
 
-    static let cleEtatsX = "following.x.etats"
-    static let cleListeX = "following.x.liste"
-    static let cleMarquesX = "following.x.downloadedUsernames"
+    public static let cleEtatsX = "following.x.etats"
+    public static let cleListeX = "following.x.liste"
+    public static let cleMarquesX = "following.x.downloadedUsernames"
 
-    static let cleEtatsTikTok = "following.tiktok.etats"
-    static let cleListeTikTok = "following.tiktok.liste"
-    static let cleMarquesTikTok = "following.tiktok.downloadedUsernames"
+    public static let cleEtatsTikTok = "following.tiktok.etats"
+    public static let cleListeTikTok = "following.tiktok.liste"
+    public static let cleMarquesTikTok = "following.tiktok.downloadedUsernames"
 
     private static func cleEtats(pour plateforme: PlateformeSuivi) -> String {
         switch plateforme {
@@ -90,7 +99,7 @@ enum SuiviStore {
         }
     }
 
-    static func invaliderCache() {
+    public static func invaliderCache() {
         viderCache()
     }
 
@@ -103,7 +112,7 @@ enum SuiviStore {
         marquesCache.removeAll()
     }
 
-    static func charger(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> [String: CompteSuiviEtat] {
+    public static func charger(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> [String: CompteSuiviEtat] {
         let estStandard = (defaults === UserDefaults.standard)
         var generationDepart: UInt64 = 0
         if estStandard {
@@ -133,7 +142,7 @@ enum SuiviStore {
         return etats
     }
 
-    static func enregistrer(_ etats: [String: CompteSuiviEtat], plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
+    public static func enregistrer(_ etats: [String: CompteSuiviEtat], plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
         guard let donnees = try? JSONEncoder().encode(etats) else { return }
         defaults.set(donnees, forKey: cleEtats(pour: plateforme))
         if defaults === UserDefaults.standard { viderCache() }
@@ -143,7 +152,7 @@ enum SuiviStore {
     }
 
     /// Nettoie et dédoublonne les pseudos sans casser leur casse d'origine ni leur ordre.
-    static func normaliserListe(_ pseudos: [String]) -> [String] {
+    public static func normaliserListe(_ pseudos: [String]) -> [String] {
         var vus = Set<String>()
         var resultat: [String] = []
         for brut in pseudos {
@@ -156,7 +165,7 @@ enum SuiviStore {
     }
 
     /// Liste synchronisée des comptes suivis (casse d'origine conservée).
-    static func chargerListe(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> [String] {
+    public static func chargerListe(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> [String] {
         let estStandard = (defaults === UserDefaults.standard)
         var generationDepart: UInt64 = 0
         if estStandard {
@@ -187,7 +196,7 @@ enum SuiviStore {
     }
 
     /// Enregistre la liste complète des comptes suivis et déclenche la synchro si elle change.
-    static func enregistrerListe(_ pseudos: [String], plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
+    public static func enregistrerListe(_ pseudos: [String], plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
         let propre = normaliserListe(pseudos)
         guard propre != chargerListe(plateforme: plateforme, defaults: defaults) else { return }
         guard let donnees = try? JSONEncoder().encode(propre) else { return }
@@ -200,19 +209,19 @@ enum SuiviStore {
 
     /// Ajoute manuellement un pseudo X (accepte `@pseudo`, `pseudo`, `tw/pseudo` ou une URL x.com).
     @discardableResult
-    static func ajouterSuiviX(_ saisie: String, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
+    public static func ajouterSuiviX(_ saisie: String, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
         try ajouterSuiviManuel(saisie, plateforme: .x, defaults: defaults, notifier: notifier)
     }
 
     /// Ajoute manuellement un pseudo TikTok (accepte `@pseudo`, `pseudo`, `tt/pseudo` ou une URL tiktok.com/@pseudo).
     @discardableResult
-    static func ajouterSuiviTikTok(_ saisie: String, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
+    public static func ajouterSuiviTikTok(_ saisie: String, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
         try ajouterSuiviManuel(saisie, plateforme: .tiktok, defaults: defaults, notifier: notifier)
     }
 
     /// Ajoute manuellement un pseudo X ou TikTok en validant son format.
     @discardableResult
-    static func ajouterSuiviManuel(_ saisie: String, plateforme: PlateformeSuivi, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
+    public static func ajouterSuiviManuel(_ saisie: String, plateforme: PlateformeSuivi, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
         let pseudo: String
         switch plateforme {
         case .x:
@@ -231,17 +240,17 @@ enum SuiviStore {
     }
 
     /// Retire un pseudo de la liste manuelle X (sans effacer son historique si jamais il est réajouté).
-    static func supprimerSuiviX(_ pseudo: String, defaults: UserDefaults = .standard, notifier: Bool = true) {
+    public static func supprimerSuiviX(_ pseudo: String, defaults: UserDefaults = .standard, notifier: Bool = true) {
         supprimerSuiviManuel(pseudo, plateforme: .x, defaults: defaults, notifier: notifier)
     }
 
     /// Retire un pseudo de la liste manuelle TikTok.
-    static func supprimerSuiviTikTok(_ pseudo: String, defaults: UserDefaults = .standard, notifier: Bool = true) {
+    public static func supprimerSuiviTikTok(_ pseudo: String, defaults: UserDefaults = .standard, notifier: Bool = true) {
         supprimerSuiviManuel(pseudo, plateforme: .tiktok, defaults: defaults, notifier: notifier)
     }
 
     /// Retire un pseudo d'une liste manuelle (X ou TikTok).
-    static func supprimerSuiviManuel(_ pseudo: String, plateforme: PlateformeSuivi, defaults: UserDefaults = .standard, notifier: Bool = true) {
+    public static func supprimerSuiviManuel(_ pseudo: String, plateforme: PlateformeSuivi, defaults: UserDefaults = .standard, notifier: Bool = true) {
         let liste = chargerListe(plateforme: plateforme, defaults: defaults)
             .filter { $0.caseInsensitiveCompare(pseudo) != .orderedSame }
         enregistrerListe(liste, plateforme: plateforme, defaults: defaults, notifier: notifier)
@@ -250,7 +259,7 @@ enum SuiviStore {
     /// Renomme un suivi manuel (X ou TikTok) en gardant sa place dans la liste et
     /// en transférant son historique (statut et coche) sur le nouveau pseudo.
     @discardableResult
-    static func renommerSuiviManuel(
+    public static func renommerSuiviManuel(
         _ pseudoActuel: String,
         saisie: String,
         plateforme: PlateformeSuivi,
@@ -305,7 +314,7 @@ enum SuiviStore {
 
     /// Retourne les suivis connus hors connexion : la liste synchronisée si présente,
     /// sinon un repli sur les comptes ayant déjà un statut ou une coche (anciennes sauvegardes).
-    static func pseudosConnus(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> [String] {
+    public static func pseudosConnus(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> [String] {
         let liste = chargerListe(plateforme: plateforme, defaults: defaults)
         if !liste.isEmpty { return liste }
         let etats = charger(plateforme: plateforme, defaults: defaults)
@@ -313,7 +322,7 @@ enum SuiviStore {
         return Set(etats.keys).union(marques).sorted()
     }
 
-    static func chargerMarques(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> Set<String> {
+    public static func chargerMarques(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> Set<String> {
         let estStandard = (defaults === UserDefaults.standard)
         var generationDepart: UInt64 = 0
         if estStandard {
@@ -338,7 +347,7 @@ enum SuiviStore {
         return marques
     }
 
-    static func enregistrerMarques(_ marques: Set<String>, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
+    public static func enregistrerMarques(_ marques: Set<String>, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
         guard let donnees = try? JSONEncoder().encode(marques.sorted()) else { return }
         defaults.set(donnees, forKey: cleMarques(pour: plateforme))
         if defaults === UserDefaults.standard { viderCache() }
@@ -348,7 +357,7 @@ enum SuiviStore {
     }
 
     /// Reconnaît les collections d'utilisateur Reddit (`u/pseudo`), X (`tw/pseudo`) et TikTok (`tt/pseudo`).
-    static func identifiantCollection(_ libelle: String) -> (plateforme: PlateformeSuivi, pseudo: String)? {
+    public static func identifiantCollection(_ libelle: String) -> (plateforme: PlateformeSuivi, pseudo: String)? {
         if libelle.hasPrefix("u/") {
             let pseudo = String(libelle.dropFirst(2)).lowercased()
             return pseudo.isEmpty ? nil : (.reddit, pseudo)
@@ -365,12 +374,12 @@ enum SuiviStore {
     }
 
     /// N'accepte que les collections d'utilisateur Reddit (`u/pseudo`).
-    static func pseudoReddit(_ libelle: String) -> String? {
+    public static func pseudoReddit(_ libelle: String) -> String? {
         guard let id = identifiantCollection(libelle), id.plateforme == .reddit else { return nil }
         return id.pseudo
     }
 
-    static func noterTelechargement(pseudo: String, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) {
+    public static func noterTelechargement(pseudo: String, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) {
         let clePseudo = pseudo.lowercased()
         guard !clePseudo.isEmpty else { return }
         var etats = charger(plateforme: plateforme, defaults: defaults)
@@ -380,7 +389,7 @@ enum SuiviStore {
         enregistrer(etats, plateforme: plateforme, defaults: defaults)
     }
 
-    static func noterUpload(pseudo: String, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) {
+    public static func noterUpload(pseudo: String, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) {
         let clePseudo = pseudo.lowercased()
         guard !clePseudo.isEmpty else { return }
         var etats = charger(plateforme: plateforme, defaults: defaults)
@@ -392,25 +401,25 @@ enum SuiviStore {
 }
 
 /// La seule copie envoyée au serveur : tous les comptes suivis (Reddit, X et TikTok) et leurs statuts.
-struct PocketSnapshot: Codable {
+public struct PocketSnapshot: Codable {
     /// Liste complète des comptes Reddit suivis (casse d'origine conservée).
-    var suivis: [String]
+    public var suivis: [String]
     /// Statut Reddit (coche, dernier téléchargement, dernier upload) indexé par pseudo en minuscules.
-    var comptes: [String: CompteSuiviEtat]
+    public var comptes: [String: CompteSuiviEtat]
     /// Liste manuelle des comptes X suivis (casse d'origine conservée).
-    var suivisX: [String]
+    public var suivisX: [String]
     /// Statut X (coche, dernier téléchargement, dernier upload) indexé par pseudo en minuscules.
-    var comptesX: [String: CompteSuiviEtat]
+    public var comptesX: [String: CompteSuiviEtat]
     /// Liste manuelle des comptes TikTok suivis (casse d'origine conservée).
-    var suivisTikTok: [String]
+    public var suivisTikTok: [String]
     /// Statut TikTok (coche, dernier téléchargement, dernier upload) indexé par pseudo en minuscules.
-    var comptesTikTok: [String: CompteSuiviEtat]
+    public var comptesTikTok: [String: CompteSuiviEtat]
 
     private enum CodingKeys: String, CodingKey {
         case suivis, comptes, suivisX, comptesX, suivisTikTok, comptesTikTok
     }
 
-    init(
+    public init(
         suivis: [String] = [],
         comptes: [String: CompteSuiviEtat] = [:],
         suivisX: [String] = [],
@@ -427,7 +436,7 @@ struct PocketSnapshot: Codable {
     }
 
     /// Tolère une ancienne copie qui ne contenait pas certains champs.
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let conteneur = try decoder.container(keyedBy: CodingKeys.self)
         let bruts = try conteneur.decodeIfPresent([String].self, forKey: .suivis) ?? []
         suivis = SuiviStore.normaliserListe(bruts)
@@ -455,7 +464,7 @@ struct PocketSnapshot: Codable {
     }
 
     @MainActor
-    static func capturer(defaults: UserDefaults = .standard) -> PocketSnapshot {
+    public static func capturer(defaults: UserDefaults = .standard) -> PocketSnapshot {
         PocketSnapshot(
             suivis: SuiviStore.chargerListe(plateforme: .reddit, defaults: defaults),
             comptes: fusionnerEtats(plateforme: .reddit, defaults: defaults),
@@ -467,7 +476,7 @@ struct PocketSnapshot: Codable {
     }
 
     @MainActor
-    func appliquer(defaults: UserDefaults = .standard) {
+    public func appliquer(defaults: UserDefaults = .standard) {
         SuiviStore.enregistrerListe(suivis, plateforme: .reddit, defaults: defaults, notifier: false)
         SuiviStore.enregistrer(comptes, plateforme: .reddit, defaults: defaults, notifier: false)
         SuiviStore.enregistrerMarques(
