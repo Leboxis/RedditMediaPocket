@@ -2,6 +2,14 @@
 
 Application SwiftUI en français et en anglais, destinée à LiveContainer (iOS 26+). Le bouton de source ouvre une grille de choix : `u/` (profil Reddit), `r/` (subreddit), `RG` (compte RedGifs), `♥` (sauvegardés Reddit), `x/` (albums et vidéos d'un profil X-Fetish), `tw` (médias publics d'un compte X), `tw♥` (signets du compte X connecté), `tt` (médias publics d'un compte TikTok), `ts` (TikTok du compte connecté, avec trois cibles différenciées : toutes les publications enregistrées, un dossier de favoris (collection) de son choix, ou un compte TikTok précis) et `ig` (médias publics d'un compte Instagram). On saisit le nom correspondant, sauf pour `♥` qui sélectionne automatiquement le compte Reddit connecté, `tw♥` qui lit les signets du compte X connecté, et `ts` qui utilise la session TikTok des Réglages. Le bouton télécharger lance la récupération des médias. Depuis le 13 novembre 2026, Reddit a coupé tous ses flux RSS (HTTP 404 sur `www.reddit.com` **et** `old.reddit.com`) : l'app lit désormais les **listings JSON** (`/r/<sub>/<tri>.json`, `/user/<pseudo>/submitted.json`, `/user/<pseudo>/saved.json`), qui exigent une **session Reddit connectée** (HTTP 403 sinon). Le compte connecté se détecte via `old.reddit.com/prefs/feeds/`.
 
+## Sommaire
+
+- [Liens et sélections](#liens-et-sélections) · [Filtres](#filtres-de-téléchargement) · [Espace disque](#espace-disque) · [Galerie](#galerie--recherche-et-tri)
+- [Serveur, clé API et secrets](#serveur-clé-api-et-secrets) · [Sessions synchronisées](#sessions-synchronisées-cloudflare)
+- [Sources : X](#médias-dun-compte-x-tw) · [Instagram](#médias-dun-compte-instagram-ig) · [TikTok](#médias-tiktok-tt-vidéos-isolées-et-sauvegardés-du-compte-ts)
+- [Compilation et publication](#créer-le-dépôt-et-lancer-la-compilation) · [Développement](#développement-et-validation)
+- [Contribuer](CONTRIBUTING.md) · [Journal des versions](CHANGELOG.md) · [Points restants](docs/ameliorations-restantes.md)
+
 ## Liens et sélections
 
 Dans tous les modes sauf `♥`, une **adresse collée** est reconnue et prend la priorité sur le nom :
@@ -210,9 +218,9 @@ Un push sur `main` lance `.github/workflows/build.yml`, sauf s'il ne touche que 
 2. Génération du projet avec XcodeGen et compilation iPhone Release sans signature.
 3. Création de `Payload/RedditMediaPocket.app` puis de l'IPA.
 4. Génération d'un `apps.json` avec la vraie taille, la version et l'URL de l'IPA.
-5. Publication d'une release `v0.1.<numéro du run>` contenant IPA, JSON et icône, une fois les vérifications réussies.
+5. Publication d'une release `v0.2.<numéro du run>` contenant IPA, JSON et icône, une fois les vérifications réussies.
 
-Les tests unitaires iOS sur simulateur ne tournent que sur les pull requests et les lancements manuels : un push direct sur `main` n'est couvert que par les tests Swift et la vérification du backend Cloudflare.
+Les tests unitaires iOS sur simulateur tournent à présent sur les pull requests **et** sur `main`, et la publication de la release les attend : un échec bloque la release au lieu de passer inaperçu. Les tests du Worker Cloudflare (`npm test`) s'ajoutent au typage.
 
 Le workflow utilise le `GITHUB_TOKEN` automatique avec `contents: write`. Aucun certificat Apple ni secret personnel n'est requis pour cette IPA invitée non signée. LiveContainer doit déjà être correctement installé et configuré. L'installation d'une IPA non signée dans iOS directement n'est pas prise en charge. Les politiques du compte GitHub peuvent limiter Actions ou la création des releases.
 
@@ -243,14 +251,38 @@ Si le dépôt porte un autre nom, adapter cette URL ; le workflow utilise automa
 
 RedGIFs utilise son propre service API ; aucune API Reddit n'est utilisée. X n'a aucun accès anonyme et passe par son API GraphQL interne, qui exige une session : cette source n'est donc pas comparable aux autres, qui restent sans compte. Les structures distantes peuvent changer. Les manifests DASH segmentés sans fichier complet par représentation ne sont pas pris en charge. Un média supprimé ou inaccessible (ex. HTTP 404) est ignoré et compté « inaccessible » sans arrêter le parcours ; si le fichier HD RedGIFs est inaccessible, la variante SD exposée est essayée avant de le compter ainsi, et un HTTP 410 du service RedGIFs signifie que le contenu a été retiré de leur côté (aucun repli possible). Aucune vidéo muette n'est enregistrée silencieusement à la place d'une vidéo dont la piste audio a échoué. Seules les erreurs de flux RSS, l'annulation et un HTTP 429 arrêtent la session et restent visibles.
 
+## Serveur, clé API et secrets
+
+Les comptes suivis et les cookies de session sont synchronisés avec un Worker
+Cloudflare personnel. Trois choses se règlent dans l'app :
+
+- **Réglages → Serveur** : l'adresse du Worker (HTTPS obligatoire). Elle n'est
+  plus figée dans le code, donc chaque installation peut utiliser son propre
+  déploiement ; la ligne affiche l'adresse effective et la dernière restauration
+  de sessions.
+- **Réglages → Cloudflare → Clé API** : la clé, gardée dans le Keychain.
+- **Réglages → Infomaniak kDrive** : le token et l'ID du Drive, le token étant
+  lui aussi gardé dans le Keychain (jamais dans les réglages ordinaires).
+
+Côté serveur, les cookies sont chiffrés en AES-GCM avec une clé dérivée de
+`API_KEY` : une copie de la base D1 ne suffit pas à retrouver les connexions, et
+l'authentification est limitée à dix essais par minute et par adresse. Voir
+[backend/README.md](backend/README.md) pour le déploiement, les migrations et les
+tests.
+
+Chaque site dispose de son propre magasin WebKit : une déconnexion Reddit
+n'efface ni X, ni TikTok, ni Instagram, et inversement. Les cookies Reddit
+n'utilisent plus le magasin par défaut de l'app, partagé avec les autres pages
+web.
+
 ## Comportement réseau et stockage
 
 - De 1 à 16 médias simultanés (10 par défaut pour toutes les sources), remplacement immédiat de chaque transfert terminé. Aucun délai de départ n’est appliqué par service. Les transferts peuvent se chevaucher. Aucun débit ne garantit l’accès.
-- Pas de proxy, rotation d'identité ou tentative de contournement. Les cookies de session sont conservés dans des magasins WebKit distincts par site et synchronisés avec le backend Cloudflare personnel (voir « Sessions synchronisées »).
+- Pas de proxy, rotation d'identité ou tentative de contournement. Les cookies de session sont conservés dans des magasins WebKit distincts par site et synchronisés avec le backend Cloudflare personnel (voir « Sessions synchronisées »). Les mots de passe ne sont jamais lus : seuls les cookies le sont.
 - Un HTTP 429 arrête la session entière, flux RSS comme média, et annule les transferts en vol. L’alerte indique uniquement la cause (service et code HTTP) et le nombre total de médias conservés dans la collection. Les limites annoncées par le serveur sont mémorisées, mais une relance manuelle efface ces limites et le cache RSS puis retente le réseau ; un refus réel du serveur peut donc se reproduire.
 - Les curseurs des nouveautés et de l’historique restent distincts. Seule une page complètement traitée est validée ; une page interrompue est reprise et les fichiers complets déjà présents sont ignorés. L’ancien historique est reconstruit une fois par collection pour récupérer les posts marqués à tort comme terminés par les versions précédentes.
 - Les médias sont dans `Documents/<pseudo>/`, accessibles via le bouton de partage. LiveContainer peut également exposer les documents de l'app invitée. Aucun post texte n'est enregistré.
-- Garder l'application au premier plan. Le prototype n'implémente pas de service de téléchargement en arrière-plan.
+- Garder l'application au premier plan. Il n'y a pas encore de téléchargement en arrière-plan : quand l'app passe en arrière-plan, le parcours s'arrête, mais iOS laisse le temps d'annuler proprement et de nettoyer les fichiers partiels.
 - Vérifier l'espace libre et télécharger les médias que l'on a le droit de conserver.
 
 ## Développement et validation
