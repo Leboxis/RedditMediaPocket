@@ -1,5 +1,4 @@
 import Foundation
-import MediaCore
 
 /// Un cookie WebKit sérialisé : assez de champs pour reconstruire un `HTTPCookie`
 /// équivalent dans le magasin WebKit de l'iPhone après une réinstallation.

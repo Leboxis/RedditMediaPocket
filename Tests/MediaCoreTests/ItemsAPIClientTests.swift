@@ -1,5 +1,6 @@
+import Foundation
 import XCTest
-@testable import RedditMediaPocket
+@testable import MediaCore
 
 /// Les tests n'utilisent aucun réseau réel : URLProtocol intercepte les requêtes.
 final class ItemsAPIClientTests: XCTestCase {

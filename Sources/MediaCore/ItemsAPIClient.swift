@@ -1,5 +1,4 @@
 import Foundation
-import MediaCore
 
 /// URL de base du Worker.
 ///

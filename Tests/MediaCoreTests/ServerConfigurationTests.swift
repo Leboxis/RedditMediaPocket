@@ -1,5 +1,6 @@
+import Foundation
 import XCTest
-@testable import RedditMediaPocket
+@testable import MediaCore
 
 /// L'adresse du serveur Cloudflare est saisie par l'utilisateur : sa
 /// normalisation décide où partent les comptes suivis et les cookies de session.

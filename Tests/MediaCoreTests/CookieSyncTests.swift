@@ -1,5 +1,6 @@
+import Foundation
 import XCTest
-@testable import RedditMediaPocket
+@testable import MediaCore
 
 /// Les cookies ne doivent jamais quitter le domaine de leur site, et doivent
 /// survivre à un aller-retour JSON sans perdre les attributs utiles à WebKit.

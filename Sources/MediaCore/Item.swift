@@ -1,5 +1,4 @@
 import Foundation
-import MediaCore
 
 /// Seule catégorie stockée sur le serveur : l'état des comptes Reddit suivis.
 public enum TypeItem: String, Codable, Sendable {

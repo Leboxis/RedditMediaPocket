@@ -1,5 +1,6 @@
+import Foundation
 import XCTest
-@testable import RedditMediaPocket
+@testable import MediaCore
 
 /// Aucun réseau réel : URLProtocol intercepte les requêtes du client de sessions.
 final class CookiesAPIClientTests: XCTestCase {
