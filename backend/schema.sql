@@ -22,7 +22,10 @@ CREATE INDEX IF NOT EXISTS idx_items_type ON items(type);
 CREATE INDEX IF NOT EXISTS idx_items_name ON items(name);
 
 -- `site` vaut reddit, x, tiktok ou instagram (validé par le Worker).
--- `data` est un tableau JSON de cookies sérialisés côté iOS (CookieRecord).
+-- `data` est le tableau JSON des cookies (CookieRecord), chiffré en AES-GCM par
+-- le Worker avec une clé dérivée de API_KEY : une copie de la base ne suffit pas
+-- à retrouver les sessions. Les lignes écrites avant ce chiffrement restent
+-- lisibles et sont rechiffrées au prochain envoi de l'app.
 CREATE TABLE IF NOT EXISTS cookies (
   site TEXT PRIMARY KEY,
   data TEXT NOT NULL,

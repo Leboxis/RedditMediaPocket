@@ -8,6 +8,11 @@
 export interface Env {
   DB: D1Database;
   API_KEY: string;
+  /**
+   * Origine autorisée pour un éventuel client web. Vide par défaut : l'app iOS
+   * est un client natif et n'a besoin d'aucun en-tête CORS.
+   */
+  ALLOWED_ORIGIN?: string;
 }
 
 /** Sites dont les cookies de session peuvent être synchronisés. */
@@ -16,13 +21,30 @@ const MAX_COOKIES_PAR_SITE = 400;
 const MAX_LONGUEUR_CORPS = 1_000_000;
 const MAX_LONGUEUR_CHAMP = 8_192;
 
-/** En-têtes CORS : l'app iOS est un client navigateur-like, le prévol doit passer sans clé. */
-const ENTETES_CORS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
-  "Access-Control-Max-Age": "86400",
-};
+/** Tentatives d'authentification ratées tolérées par minute et par adresse. */
+const TENTATIVES_MAX = 10;
+const TENTATIVES_FENETRE_MS = 60_000;
+
+/**
+ * En-têtes CORS : aucune origine n'est autorisée par défaut.
+ *
+ * L'app iOS est un client natif, qui n'envoie ni `Origin` ni prévol. Le `*`
+ * précédent ouvrait l'API à n'importe quelle page web ouverte dans le
+ * navigateur du téléphone, avec la clé de l'utilisateur. `ALLOWED_ORIGIN`
+ * rétablit une origine précise si un client web est ajouté un jour.
+ */
+function entetesCors(requete: Request, env: Env): Record<string, string> {
+  const autorisee = env.ALLOWED_ORIGIN?.trim();
+  const origine = requete.headers.get("Origin");
+  if (!autorisee || !origine || origine !== autorisee) return {};
+  return {
+    "Access-Control-Allow-Origin": autorisee,
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
+    "Access-Control-Max-Age": "600",
+    "Vary": "Origin",
+  };
+}
 
 /** Ligne brute telle que renvoyée par D1. */
 interface LigneItem {
@@ -43,13 +65,14 @@ interface LigneCookie {
   updated_at: string | null;
 }
 
-/** Réponse JSON avec les en-têtes CORS. */
-function json(corps: unknown, statut = 200): Response {
+/** Réponse JSON. Les en-têtes CORS sont ajoutés par les routes qui en ont besoin. */
+function json(corps: unknown, statut = 200, entetes: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(corps), {
     status: statut,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      ...ENTETES_CORS,
+      "Cache-Control": "no-store",
+      ...entetes,
     },
   });
 }
@@ -65,20 +88,73 @@ function nonAutorise(): Response {
 }
 
 /**
- * Vérifie la clé API sur toutes les routes /api/items.
- * La clé n'est jamais journalisée, même en cas d'échec.
- * Renvoie null quand tout est correct, sinon la réponse d'erreur à renvoyer.
+ * Comparaison à temps constant : une comparaison `!==` sort au premier octet
+ * différent et laisse mesurer la clé octet par octet.
  */
-function verifierCle(requete: Request, env: Env): Response | null {
+export function egalConstant(gauche: string, droite: string): boolean {
+  const a = new TextEncoder().encode(gauche);
+  const b = new TextEncoder().encode(droite);
+  let difference = a.length ^ b.length;
+  const longueur = Math.max(a.length, b.length);
+  for (let i = 0; i < longueur; i += 1) {
+    difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return difference === 0;
+}
+
+/** Fenêtre glissante des échecs d'authentification, par adresse cliente. */
+const tentatives = new Map<string, number[]>();
+
+function adresseCliente(requete: Request): string {
+  return requete.headers.get("CF-Connecting-IP")?.trim() || "inconnue";
+}
+
+function historiqueRecent(cle: string, maintenant: number): number[] {
+  const historique = (tentatives.get(cle) ?? []).filter(
+    (instant) => maintenant - instant < TENTATIVES_FENETRE_MS
+  );
+  if (historique.length === 0) tentatives.delete(cle);
+  else tentatives.set(cle, historique);
+  return historique;
+}
+
+function tropDeTentatives(requete: Request, maintenant = Date.now()): boolean {
+  return historiqueRecent(adresseCliente(requete), maintenant).length >= TENTATIVES_MAX;
+}
+
+function noterEchec(requete: Request, maintenant = Date.now()): void {
+  const cle = adresseCliente(requete);
+  const historique = historiqueRecent(cle, maintenant);
+  historique.push(maintenant);
+  tentatives.set(cle, historique);
+}
+
+/** Remise à zéro du compteur d'échecs : réservée aux tests. */
+export function reinitialiserTentatives(): void {
+  tentatives.clear();
+}
+
+/**
+ * Vérifie la clé API sur toutes les routes protégées.
+ * La clé n'est jamais journalisée, même en cas d'échec, et les échecs répétés
+ * d'une même adresse sont refusés au bout de dix essais par minute.
+ */
+export function verifierCle(requete: Request, env: Env): Response | null {
   if (!env.API_KEY) {
     return erreur(
       500,
       "Clé API serveur absente : exécutez « npx wrangler secret put API_KEY » puis redéployez."
     );
   }
-  if (requete.headers.get("X-API-Key") !== env.API_KEY) {
+  if (tropDeTentatives(requete)) {
+    return erreur(429, "Trop de tentatives d'authentification : réessaie dans une minute");
+  }
+  const fournie = requete.headers.get("X-API-Key") ?? "";
+  if (!egalConstant(fournie, env.API_KEY)) {
+    noterEchec(requete);
     return erreur(401, "Non autorisé");
   }
+  tentatives.delete(adresseCliente(requete));
   return null;
 }
 
@@ -265,8 +341,107 @@ async function supprimer(id: number, env: Env): Promise<Response> {
   return json({ message: "Élément supprimé", id });
 }
 
+// Chiffrement au repos des sessions
+
+/**
+ * Les cookies de session valent un accès complet aux comptes Reddit, X, TikTok
+ * et Instagram. Ils sont chiffrés en AES-GCM avec une clé dérivée de `API_KEY`
+ * (HKDF) : une copie de la base D1 ne suffit plus à les lire, sans nouvelle
+ * valeur à configurer sur le Worker.
+ */
+interface EnveloppeCookie {
+  v: 1;
+  iv: string;
+  data: string;
+}
+
+async function cleDeChiffrement(env: Env): Promise<CryptoKey> {
+  const encodeur = new TextEncoder();
+  const base = await crypto.subtle.importKey(
+    "raw",
+    encodeur.encode(env.API_KEY),
+    "HKDF",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: encodeur.encode("reddit-media-pocket/cookies/v1"),
+      info: encodeur.encode("aes-gcm-256"),
+    },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+function enBase64(octets: Uint8Array): string {
+  let binaire = "";
+  for (const octet of octets) binaire += String.fromCharCode(octet);
+  return btoa(binaire);
+}
+
+function depuisBase64(texte: string): Uint8Array {
+  const binaire = atob(texte);
+  const octets = new Uint8Array(binaire.length);
+  for (let i = 0; i < binaire.length; i += 1) octets[i] = binaire.charCodeAt(i);
+  return octets;
+}
+
+function estEnveloppe(valeur: unknown): valeur is EnveloppeCookie {
+  if (typeof valeur !== "object" || valeur === null || Array.isArray(valeur)) return false;
+  const objet = valeur as Record<string, unknown>;
+  return objet.v === 1 && typeof objet.iv === "string" && typeof objet.data === "string";
+}
+
+/** Chiffre une valeur JSON et renvoie l'enveloppe sérialisée. */
+export async function chiffrer(valeur: unknown, env: Env): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const clair = new TextEncoder().encode(JSON.stringify(valeur));
+  const chiffre = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    await cleDeChiffrement(env),
+    clair
+  );
+  const enveloppe: EnveloppeCookie = {
+    v: 1,
+    iv: enBase64(iv),
+    data: enBase64(new Uint8Array(chiffre)),
+  };
+  return JSON.stringify(enveloppe);
+}
+
+/**
+ * Déchiffre une enveloppe. Une valeur héritée, écrite en clair par une version
+ * précédente, est renvoyée telle quelle ; elle sera chiffrée au prochain envoi.
+ * Une enveloppe illisible (clé changée) donne `null` : on préfère une absence
+ * de session à une erreur bloquante.
+ */
+export async function dechiffrer(texte: string, env: Env): Promise<unknown | null> {
+  let valeur: unknown;
+  try {
+    valeur = JSON.parse(texte);
+  } catch {
+    return null;
+  }
+  if (!estEnveloppe(valeur)) return valeur;
+  try {
+    const clair = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: depuisBase64(valeur.iv) },
+      await cleDeChiffrement(env),
+      depuisBase64(valeur.data)
+    );
+    return JSON.parse(new TextDecoder().decode(clair));
+  } catch {
+    return null;
+  }
+}
+
 /** Valide un cookie sérialisé, sans jamais journaliser sa valeur. */
-function cookieValide(valeur: unknown): boolean {
+export function cookieValide(valeur: unknown): boolean {
   if (typeof valeur !== "object" || valeur === null || Array.isArray(valeur)) return false;
   const cookie = valeur as Record<string, unknown>;
   for (const cle of ["name", "domain"] as const) {
@@ -286,7 +461,7 @@ function cookieValide(valeur: unknown): boolean {
 }
 
 /** Valide la carte { site: [cookies] } : seuls les quatre sites connus sont acceptés. */
-function validerSites(corps: Record<string, unknown>): Record<string, unknown[]> | Response {
+export function validerSites(corps: Record<string, unknown>): Record<string, unknown[]> | Response {
   if (!("sites" in corps)) return erreur(400, "Le champ « sites » est obligatoire");
   const brut = corps.sites;
   if (typeof brut !== "object" || brut === null || Array.isArray(brut)) {
@@ -305,14 +480,14 @@ function validerSites(corps: Record<string, unknown>): Record<string, unknown[]>
   return sortie;
 }
 
-/** Lit tous les cookies sauvegardés, par site. */
+/** Lit tous les cookies sauvegardés, par site, après déchiffrement. */
 async function lireCookies(env: Env): Promise<Response> {
   const resultat = await env.DB.prepare("SELECT site, data, updated_at FROM cookies ORDER BY site")
     .all<LigneCookie>();
   const sites: Record<string, unknown> = {};
   let derniere: string | null = null;
   for (const ligne of resultat.results) {
-    sites[ligne.site] = donneesObjet(ligne.data) ?? [];
+    sites[ligne.site] = (await dechiffrer(ligne.data, env)) ?? [];
     if (ligne.updated_at && (!derniere || ligne.updated_at > derniere)) derniere = ligne.updated_at;
   }
   return json({ sites, updated_at: derniere });
@@ -331,10 +506,11 @@ async function ecrireCookies(requete: Request, env: Env): Promise<Response> {
       await env.DB.prepare("DELETE FROM cookies WHERE site = ?").bind(site).run();
       continue;
     }
+    const donnees = await chiffrer(cookies, env);
     await env.DB.prepare(
       "INSERT INTO cookies (site, data, updated_at) VALUES (?, ?, datetime('now')) " +
       "ON CONFLICT(site) DO UPDATE SET data = excluded.data, updated_at = datetime('now')"
-    ).bind(site, JSON.stringify(cookies)).run();
+    ).bind(site, donnees).run();
     ecrits.push(site);
   }
   if (Object.keys(sites).length === 0) {
@@ -371,65 +547,79 @@ function routeIndex(): Response {
   });
 }
 
+/** Aiguillage des routes, sans les en-têtes CORS ajoutés après coup. */
+async function aiguiller(requete: Request, env: Env): Promise<Response> {
+  try {
+    const url = new URL(requete.url);
+    const chemin = url.pathname.replace(/\/+$/, "") || "/";
+
+    // Prévol CORS : aucune vérification de clé, aucune origine par défaut.
+    if (requete.method === "OPTIONS") {
+      const entetes = entetesCors(requete, env);
+      return new Response(null, {
+        status: Object.keys(entetes).length > 0 ? 204 : 403,
+        headers: entetes,
+      });
+    }
+
+    // Routes publiques.
+    if (chemin === "/" || chemin === "/api") {
+      if (requete.method !== "GET") return nonAutorise();
+      return routeIndex();
+    }
+    if (chemin === "/api/health") {
+      if (requete.method !== "GET") return nonAutorise();
+      return json({ status: "ok" });
+    }
+
+    // Toutes les routes /api/items exigent la clé, y compris les méthodes inattendues.
+    if (chemin === "/api/items" || chemin.startsWith("/api/items/")) {
+      const refus = verifierCle(requete, env);
+      if (refus) return refus;
+
+      if (chemin === "/api/items") {
+        if (requete.method === "GET") return await lister(requete, env);
+        if (requete.method === "POST") return await creer(requete, env);
+        return nonAutorise();
+      }
+
+      const correspondance = chemin.match(/^\/api\/items\/([^/]+)$/);
+      if (!correspondance) return erreur(404, "Route inconnue");
+      const id = identifiant(correspondance[1]);
+      if (id === null) return erreur(400, "Identifiant invalide");
+
+      if (requete.method === "GET") return await lireUn(id, env);
+      if (requete.method === "PUT") return await modifier(id, requete, env);
+      if (requete.method === "DELETE") return await supprimer(id, env);
+      return nonAutorise();
+    }
+
+    // Cookies de session : mêmes clé et en-têtes que /api/items, table dédiée.
+    if (chemin === "/api/cookies" || chemin.startsWith("/api/cookies/")) {
+      const refus = verifierCle(requete, env);
+      if (refus) return refus;
+      if (chemin !== "/api/cookies") return erreur(404, "Route inconnue");
+      if (requete.method === "GET") return await lireCookies(env);
+      if (requete.method === "PUT") return await ecrireCookies(requete, env);
+      if (requete.method === "DELETE") return await supprimerCookies(env);
+      return nonAutorise();
+    }
+
+    return erreur(404, "Route inconnue");
+  } catch (cause) {
+    // Aucun secret n'est journalisé : seulement le type de l'erreur.
+    console.error("Erreur interne du Worker :", cause instanceof Error ? cause.message : "inconnue");
+    return erreur(500, "Erreur interne du serveur");
+  }
+}
+
 export default {
   async fetch(requete: Request, env: Env): Promise<Response> {
-    try {
-      const url = new URL(requete.url);
-      const chemin = url.pathname.replace(/\/+$/, "") || "/";
-
-      // Prévol CORS : aucune vérification de clé.
-      if (requete.method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: ENTETES_CORS });
-      }
-
-      // Routes publiques.
-      if (chemin === "/" || chemin === "/api") {
-        if (requete.method !== "GET") return nonAutorise();
-        return routeIndex();
-      }
-      if (chemin === "/api/health") {
-        if (requete.method !== "GET") return nonAutorise();
-        return json({ status: "ok" });
-      }
-
-      // Toutes les routes /api/items exigent la clé, y compris les méthodes inattendues.
-      if (chemin === "/api/items" || chemin.startsWith("/api/items/")) {
-        const refus = verifierCle(requete, env);
-        if (refus) return refus;
-
-        if (chemin === "/api/items") {
-          if (requete.method === "GET") return await lister(requete, env);
-          if (requete.method === "POST") return await creer(requete, env);
-          return nonAutorise();
-        }
-
-        const correspondance = chemin.match(/^\/api\/items\/([^/]+)$/);
-        if (!correspondance) return erreur(404, "Route inconnue");
-        const id = identifiant(correspondance[1]);
-        if (id === null) return erreur(400, "Identifiant invalide");
-
-        if (requete.method === "GET") return await lireUn(id, env);
-        if (requete.method === "PUT") return await modifier(id, requete, env);
-        if (requete.method === "DELETE") return await supprimer(id, env);
-        return nonAutorise();
-      }
-
-      // Cookies de session : mêmes clé et en-têtes que /api/items, table dédiée.
-      if (chemin === "/api/cookies" || chemin.startsWith("/api/cookies/")) {
-        const refus = verifierCle(requete, env);
-        if (refus) return refus;
-        if (chemin !== "/api/cookies") return erreur(404, "Route inconnue");
-        if (requete.method === "GET") return await lireCookies(env);
-        if (requete.method === "PUT") return await ecrireCookies(requete, env);
-        if (requete.method === "DELETE") return await supprimerCookies(env);
-        return nonAutorise();
-      }
-
-      return erreur(404, "Route inconnue");
-    } catch (cause) {
-      // Aucun secret n'est journalisé : seulement le type de l'erreur.
-      console.error("Erreur interne du Worker :", cause instanceof Error ? cause.message : "inconnue");
-      return erreur(500, "Erreur interne du serveur");
-    }
+    const reponse = await aiguiller(requete, env);
+    const entetes = entetesCors(requete, env);
+    if (Object.keys(entetes).length === 0) return reponse;
+    const fusion = new Response(reponse.body, reponse);
+    for (const [cle, valeur] of Object.entries(entetes)) fusion.headers.set(cle, valeur);
+    return fusion;
   },
 };

@@ -6,7 +6,7 @@ Backend gratuit **Cloudflare Workers + D1** (SQLite dans le cloud). Il sert à s
 
 HTTPS, sans carte bancaire, sans endormissement. **Limite du plan gratuit : 100 000 requêtes par jour.**
 
-Aucun média n'est envoyé. Les cookies sont stockés tels quels dans D1 : ce backend est prévu pour un usage personnel, avec une seule clé. La clé API est vérifiée côté serveur et stockée dans le Keychain de l'iPhone.
+Aucun média n'est envoyé. Les cookies sont **chiffrés dans D1** (AES-GCM, clé dérivée de `API_KEY`) : ce backend est prévu pour un usage personnel, avec une seule clé. La clé API est vérifiée côté serveur, comparée à temps constant, limitée à dix essais par minute et par adresse, et stockée dans le Keychain de l'iPhone.
 
 ## 1. Installation et préparation
 
@@ -88,7 +88,7 @@ npm run db:init
 npm run deploy
 ```
 
-`npm run db:init` est indispensable après l'ajout de la table `cookies` : sans elle, les appels à `/api/cookies` renverront une erreur 500. `wrangler deploy` affiche l'URL publique (par exemple `https://mon-api.<ton-sous-domaine>.workers.dev`). Reporte-la dans `ConfigurationAPI.baseURL` côté iOS.
+`npm run db:init` est indispensable après l'ajout de la table `cookies` : sans elle, les appels à `/api/cookies` renverront une erreur 500. `wrangler deploy` affiche l'URL publique (par exemple `https://mon-api.<ton-sous-domaine>.workers.dev`). Reporte-la dans l'app, **Réglages → Serveur** : l'adresse n'est plus figée dans le code, et chaque installation garde la sienne.
 
 Vérification finale :
 
@@ -100,7 +100,7 @@ curl https://mon-api.<ton-sous-domaine>.workers.dev/api/health
 
 | Méthode | Route | Description | Clé requise |
 |---|---|---|---|
-| `OPTIONS` | toutes | Prévol CORS, renvoie 204 | non |
+| `OPTIONS` | toutes | Prévol CORS : 204 si une origine est autorisée, 403 sinon | non |
 | `GET` | `/` | Liste des routes | non |
 | `GET` | `/api` | Liste des routes | non |
 | `GET` | `/api/health` | État du service `{"status":"ok"}` | non |
@@ -122,13 +122,33 @@ Formats d'erreur : `{"erreur":"..."}` avec 400 (id, JSON ou cookie invalide), 40
 ## Vérification du code
 
 ```bash
-npm run typecheck
+npm run typecheck   # typage du Worker
+npm test            # tests des routes, de la validation et du chiffrement
 ```
+
+`npm test` utilise le lanceur de tests intégré à Node 22 et une base D1 en
+mémoire : aucune dépendance à installer, aucun accès réseau, aucune base réelle
+touchée.
+
+## Migrations
+
+`schema.sql` crée une base neuve. Pour une base qui vit déjà, les migrations de
+`migrations/` s'appliquent dans l'ordre :
+
+```bash
+npm run db:migrate:local   # base locale de `wrangler dev`
+npm run db:migrate         # base distante
+```
+
+Ajouter une évolution = ajouter `migrations/0002_....sql`, jamais modifier une
+migration déjà appliquée.
 
 ## Sécurité
 
 - Une seule clé partagée : **elle ne sépare pas les données par utilisateur**. Ce backend est prévu pour un usage unique, comme demandé.
 - La clé n'est jamais journalisée côté serveur, ni stockée en clair côté iOS (Keychain). Les cookies non plus : aucune valeur de cookie n'est écrite dans les journaux, seulement le type d'erreur en cas de problème.
-- La table `cookies` conserve les cookies **en clair** dans D1 : acceptable pour une application personnelle à utilisateur unique, mais toute personne ayant accès au compte Cloudflare ou à la clé API peut les lire. Ne pas exposer cette clé.
+- La table `cookies` chiffre les sessions dans D1 (AES-GCM, clé dérivée de `API_KEY` par HKDF). Une sauvegarde de la base ne suffit donc pas à retrouver les connexions ; il faut aussi la clé. Une ligne écrite en clair par une version précédente reste lisible et est rechiffrée au prochain envoi de l'app. **Changer `API_KEY` rend les sessions existantes illisibles** : l'app les renverra à la prochaine connexion.
+- Les échecs d'authentification sont limités à dix par minute et par adresse (`CF-Connecting-IP`), pour qu'une clé ne puisse pas être devinée par force brute.
+- Aucune origine CORS n'est autorisée par défaut : le `*` précédent laissait n'importe quelle page web du téléphone appeler l'API avec la clé de l'utilisateur. Si un client web est ajouté un jour, renseigne `ALLOWED_ORIGIN` (`npx wrangler secret put ALLOWED_ORIGIN`) avec une origine exacte.
 - Sur une installation neuve, l'app envoie la clé, récupère les cookies et les réinjecte dans WebKit : les sites apparaissent connectés sans nouvelle saisie d'identifiants.
 - Le plan gratuit est limité à 100 000 requêtes/jour.

@@ -4,6 +4,9 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-20",
   "workers_dev": true,
+  // Migrations versionnées : « npm run db:migrate » applique les fichiers de
+  // migrations/ dans l'ordre. « db:init » reste disponible pour une base neuve.
+  "migrations_dir": "migrations",
   "d1_databases": [
     {
       "binding": "DB",
