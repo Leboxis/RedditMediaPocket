@@ -3,58 +3,6 @@ import SwiftUI
 import MediaCore
 import UIKit
 
-enum LogLevel: String, CaseIterable, Identifiable, Sendable {
-    case info, reseau, kdrive, erreur
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .info: return L("Infos", "Info")
-        case .reseau: return L("Réseau", "Network")
-        case .kdrive: return "kDrive"
-        case .erreur: return L("Erreurs", "Errors")
-        }
-    }
-    var icon: String {
-        switch self {
-        case .info: return "info.circle.fill"
-        case .reseau: return "network"
-        case .kdrive: return "icloud.fill"
-        case .erreur: return "exclamationmark.triangle.fill"
-        }
-    }
-    var tint: Color {
-        switch self {
-        case .info: return DS.onSurfaceMuted
-        case .reseau: return DS.accentEmphasis
-        case .kdrive: return DS.calmSage
-        case .erreur: return DS.calmRose
-        }
-    }
-}
-
-struct LogEntry: Identifiable, Equatable, Sendable {
-    let id: UUID
-    let date: Date
-    let level: LogLevel
-    let message: String
-
-    init(id: UUID = UUID(), date: Date, level: LogLevel, message: String) {
-        self.id = id
-        self.date = date
-        self.level = level
-        self.message = message
-    }
-}
-
-struct LogLevelCounts: Equatable, Sendable {
-    let total: Int
-    let byLevel: [LogLevel: Int]
-
-    func count(for level: LogLevel) -> Int {
-        byLevel[level] ?? 0
-    }
-}
-
 @MainActor @Observable
 final class LogCenter {
     static let shared = LogCenter()
@@ -210,44 +158,12 @@ final class LogCenter {
         flushPendingEntries()
     }
 
-    nonisolated static func filterEntries(
-        _ entries: [LogEntry],
-        level: LogLevel?,
-        search: String,
-        newestFirst: Bool = false
-    ) -> [LogEntry] {
-        let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = entries.filter { entry in
-            if let level, entry.level != level { return false }
-            if needle.isEmpty { return true }
-            return entry.message.localizedCaseInsensitiveContains(needle)
-        }
-        return newestFirst ? matches.reversed() : matches
-    }
-
-    nonisolated static func countEntries(
-        _ entries: [LogEntry],
-        search: String
-    ) -> LogLevelCounts {
-        let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        var counts: [LogLevel: Int] = [:]
-        var total = 0
-        for entry in entries {
-            if !needle.isEmpty, !entry.message.localizedCaseInsensitiveContains(needle) {
-                continue
-            }
-            total += 1
-            counts[entry.level, default: 0] += 1
-        }
-        return LogLevelCounts(total: total, byLevel: counts)
-    }
-
     func filtered(level: LogLevel?, search: String, newestFirst: Bool = false) -> [LogEntry] {
-        Self.filterEntries(entries, level: level, search: search, newestFirst: newestFirst)
+        LogFilter.filter(entries, level: level, search: search, newestFirst: newestFirst)
     }
 
     func counts(search: String = "") -> LogLevelCounts {
-        Self.countEntries(entries, search: search)
+        LogFilter.counts(entries, search: search)
     }
 
     func formattedLine(for entry: LogEntry) -> String {

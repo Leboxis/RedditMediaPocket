@@ -6,7 +6,7 @@
 
 - [ ] `swift test` (MediaCore)
 - [ ] `cd backend && npm test && npm run typecheck` (si le Worker change)
-- [ ] `xcodebuild test … -only-testing:RedditMediaPocketTests` (si l'app change)
+- [ ] `xcodebuild build …` (si l'app change : la compilation doit passer)
 - [ ] Vérifié sur iPhone ou simulateur : parcours concerné, cas d'erreur
 
 ## Portée

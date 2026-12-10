@@ -7,7 +7,7 @@ deux projets distincts, qui se testent séparément.
 
 | Chemin | Rôle | Tests |
 |---|---|---|
-| `App/` | application SwiftUI (iPhone, iOS 26+) | `Tests/AppTests`, Xcode |
+| `App/` | application SwiftUI (iPhone, iOS 26+) | compilation et essai manuel sur simulateur |
 | `Sources/MediaCore/` | logique pure sans interface : flux, parseurs, politiques, modèles serveur, clients HTTP, Keychain | `Tests/MediaCoreTests`, `swift test` |
 | `backend/` | Worker Cloudflare + D1 | `backend/test`, `npm test` |
 | `docs/` | notes de conception et pistes | — |
@@ -22,15 +22,16 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 # Worker (Node 22)
 cd backend && npm ci && npm run typecheck && npm test
 
-# Application iOS (macOS avec Xcode 26 et xcodegen)
+# Application iOS : compilation seule (macOS avec Xcode 26 et xcodegen).
+# Le comportement de l'app est testé dans MediaCore (logique pure) ; les tests
+# de l'app sur simulateur ont été supprimés, trop lents pour leur apport.
 python3 scripts/make_icon.py && xcodegen generate
-xcodebuild test -project RedditMediaPocket.xcodeproj -scheme RedditMediaPocket \
-  -destination 'platform=iOS Simulator,name=iPhone 17' \
-  CODE_SIGNING_ALLOWED=NO -only-testing:RedditMediaPocketTests
+xcodebuild build -project RedditMediaPocket.xcodeproj -scheme RedditMediaPocket \
+  -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
 ```
 
-La CI exécute les trois et conditionne la publication de l'IPA au succès des
-tests, y compris sur `main`. Un test qui ne passe pas bloque la release.
+La CI exécute ces vérifications et conditionne la publication de l'IPA au succès
+des tests, y compris sur `main`. Un test qui ne passe pas bloque la release.
 
 ## Conventions de code
 

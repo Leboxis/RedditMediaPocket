@@ -9,14 +9,14 @@ extension KDriveFreshnessStatus {
     /// - Ambre (`DS.calmAmber`) : nouveautés disponibles sur la source ou fichiers locaux à envoyer.
     /// - Rose-Corail (`DS.calmRose`) : absent de kDrive ou erreur de vérification.
     var tintColor: Color {
-        switch self {
-        case .checking:
+        switch triage {
+        case .neutral:
             return DS.onSurfaceMuted
-        case .upToDate:
+        case .sage:
             return DS.calmSage
-        case .pendingUpload, .outdated:
+        case .amber:
             return DS.calmAmber
-        case .notOnDrive, .unavailable:
+        case .rose:
             return DS.calmRose
         }
     }

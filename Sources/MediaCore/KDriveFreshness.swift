@@ -325,6 +325,18 @@ public struct KDriveRemoteIndex: Sendable, Equatable {
 }
 
 /// État de fraîcheur d'une collection sur kDrive par rapport à son site source.
+/// Teinte de triage d'un état de fraîcheur, sans dépendance à SwiftUI.
+public enum KDriveFreshnessTriage: Equatable, Sendable {
+    /// Vérification en cours : teinte neutre, aucune conclusion à tirer.
+    case neutral
+    /// Rien à faire : la collection est à jour.
+    case sage
+    /// Action possible : nouveautés sur la source ou fichiers locaux à envoyer.
+    case amber
+    /// À vérifier : dossier absent de kDrive ou source injoignable.
+    case rose
+}
+
 public enum KDriveFreshnessStatus: Equatable, Sendable {
     /// Vérification en cours (kDrive + site source).
     case checking
@@ -356,6 +368,21 @@ public enum KDriveFreshnessStatus: Equatable, Sendable {
             return true
         case .checking, .upToDate, .unavailable:
             return false
+        }
+    }
+
+    /// Triage de la pastille, indépendant de SwiftUI : la vue ne fait plus que
+    /// traduire ces quatre teintes en couleurs de la palette Calm Tech.
+    public var triage: KDriveFreshnessTriage {
+        switch self {
+        case .checking:
+            return .neutral
+        case .upToDate:
+            return .sage
+        case .pendingUpload, .outdated:
+            return .amber
+        case .notOnDrive, .unavailable:
+            return .rose
         }
     }
 

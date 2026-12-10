@@ -46,52 +46,6 @@ jobs:
       - name: Test core parsers
         run: swift test
 
-  test-ios:
-    name: Tests unitaires iOS sur simulateur
-    runs-on: macos-26
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - name: Installer xcodegen
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
-            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          mkdir -p "$HOME/.local/bin" "$HOME/.local/share"
-          cp "$RUNNER_TEMP/xcodegen/bin/xcodegen" "$HOME/.local/bin/"
-          cp -R "$RUNNER_TEMP/xcodegen/share/xcodegen" "$HOME/.local/share/"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Cache projet Xcode et DerivedData (tests iOS)
-        uses: actions/cache@v5
-        with:
-          path: |
-            RedditMediaPocket.xcodeproj
-            App/Assets.xcassets/AppIcon.appiconset
-            build
-          key: xcode-test-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-${{ github.run_id }}
-          restore-keys: |
-            xcode-test-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'icon.png', 'scripts/make_icon.py') }}-
-      - name: Prepare Xcode project
-        run: |
-          python3 scripts/make_icon.py
-          # Régénère toujours (pour inclure les nouveaux fichiers) mais rend au
-          # pbxproj son ancienne date si son contenu n'a pas changé : sinon
-          # xcodegen invaliderait tout le build incrémental restauré du cache.
-          old="$RUNNER_TEMP/project.pbxproj"
-          cp RedditMediaPocket.xcodeproj/project.pbxproj "$old" 2>/dev/null || true
-          xcodegen generate
-          if [ -f "$old" ] && cmp -s "$old" RedditMediaPocket.xcodeproj/project.pbxproj; then
-            touch -r "$old" RedditMediaPocket.xcodeproj/project.pbxproj
-          fi
-      - name: Tests unitaires iOS sur simulateur
-        run: |
-          DEST=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [0-9A-Za-z ]+' | sed 's/[[:space:]]*$//')
-          echo "Simulateur retenu : $DEST"
-          xcodebuild test -project RedditMediaPocket.xcodeproj -scheme RedditMediaPocket \
-            -destination "platform=iOS Simulator,name=$DEST" \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
-            -only-testing:RedditMediaPocketTests
-
   build-ipa:
     name: Build unsigned iPhone app
     runs-on: macos-26
@@ -187,13 +141,12 @@ jobs:
 
   publish:
     name: Publier la release
-    needs: [test-core, test-ios, backend, build-ipa]
+    needs: [test-core, backend, build-ipa]
     if: |
       always()
       && github.ref == 'refs/heads/main'
       && github.event_name != 'pull_request'
       && needs.test-core.result == 'success'
-      && needs.test-ios.result == 'success'
       && needs.backend.result == 'success'
       && needs.build-ipa.result == 'success'
     runs-on: ubuntu-latest

@@ -238,4 +238,16 @@ final class KDriveFreshnessTests: XCTestCase {
             redditSinglePostTitle: "Brand New"
         ))
     }
+
+    func testTriageMapsStatusToCalmTechTeints() {
+        XCTAssertEqual(KDriveFreshnessStatus.checking.triage, .neutral)
+        XCTAssertEqual(KDriveFreshnessStatus.upToDate(remoteCount: 10, checkedSourceCount: 5).triage, .sage)
+        XCTAssertEqual(
+            KDriveFreshnessStatus.outdated(newOnSourceCount: 3, fullPageMissing: false, localPendingCount: 0, remoteCount: 10).triage,
+            .amber
+        )
+        XCTAssertEqual(KDriveFreshnessStatus.pendingUpload(localPendingCount: 2, remoteCount: 10).triage, .amber)
+        XCTAssertEqual(KDriveFreshnessStatus.notOnDrive(sourceNewCount: 5, localPendingCount: 0).triage, .rose)
+        XCTAssertEqual(KDriveFreshnessStatus.unavailable(reason: "HTTP 429").triage, .rose)
+    }
 }

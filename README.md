@@ -220,7 +220,7 @@ Un push sur `main` lance `.github/workflows/build.yml`, sauf s'il ne touche que 
 4. Génération d'un `apps.json` avec la vraie taille, la version et l'URL de l'IPA.
 5. Publication d'une release `v0.2.<numéro du run>` contenant IPA, JSON et icône, une fois les vérifications réussies.
 
-Les tests unitaires iOS sur simulateur tournent à présent sur les pull requests **et** sur `main`, et la publication de la release les attend : un échec bloque la release au lieu de passer inaperçu. Les tests du Worker Cloudflare (`npm test`) s'ajoutent au typage.
+Les tests tournent sur les pull requests **et** sur `main`, et la publication de la release les attend : un échec bloque la release au lieu de passer inaperçu. `swift test` couvre toute la logique (modèles, flux, filtres, tri, réseau) sans simulateur, `npm test` couvre le Worker Cloudflare, et le job de publication exige les deux plus la compilation iPhone.
 
 Le workflow utilise le `GITHUB_TOKEN` automatique avec `contents: write`. Aucun certificat Apple ni secret personnel n'est requis pour cette IPA invitée non signée. LiveContainer doit déjà être correctement installé et configuré. L'installation d'une IPA non signée dans iOS directement n'est pas prise en charge. Les politiques du compte GitHub peuvent limiter Actions ou la création des releases.
 
