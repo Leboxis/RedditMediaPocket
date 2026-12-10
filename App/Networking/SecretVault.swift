@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import MediaCore
 
 /// Coffre des secrets de l'app (tokens d'API saisis par l'utilisateur).
 ///

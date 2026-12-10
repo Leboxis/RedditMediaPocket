@@ -8,7 +8,7 @@ deux projets distincts, qui se testent séparément.
 | Chemin | Rôle | Tests |
 |---|---|---|
 | `App/` | application SwiftUI (iPhone, iOS 26+) | `Tests/AppTests`, Xcode |
-| `Sources/MediaCore/` | logique pure : flux, parseurs, politiques | `Tests/MediaCoreTests`, `swift test` |
+| `Sources/MediaCore/` | logique pure sans interface : flux, parseurs, politiques, modèles serveur, clients HTTP, Keychain | `Tests/MediaCoreTests`, `swift test` |
 | `backend/` | Worker Cloudflare + D1 | `backend/test`, `npm test` |
 | `docs/` | notes de conception et pistes | — |
 
