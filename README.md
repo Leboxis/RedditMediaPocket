@@ -214,7 +214,7 @@ Cette commande crée un dépôt **public** : le code et les releases deviennent 
 
 Un push sur `main` lance `.github/workflows/build.yml`, sauf s'il ne touche que des fichiers `.md` ou `docs/` :
 
-1. Tests Swift des parseurs et tests Python du générateur JSON, en parallèle de la compilation.
+1. Tests Swift des parseurs, et, dans le job backend, tests Python du générateur JSON et tests du Worker.
 2. Génération du projet avec XcodeGen et compilation iPhone Release sans signature.
 3. Création de `Payload/RedditMediaPocket.app` puis de l'IPA.
 4. Génération d'un `apps.json` avec la vraie taille, la version et l'URL de l'IPA.
