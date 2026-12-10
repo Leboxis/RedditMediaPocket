@@ -42,7 +42,6 @@ jobs:
 
   test-ios:
     name: Tests unitaires iOS sur simulateur
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -172,6 +171,8 @@ jobs:
         run: npm ci
       - name: Vérifier le typage du Worker
         run: npm run typecheck
+      - name: Tester le Worker
+        run: npm test
 
   publish:
     name: Publier la release
@@ -181,8 +182,7 @@ jobs:
       && github.ref == 'refs/heads/main'
       && github.event_name != 'pull_request'
       && needs.test-core.result == 'success'
-      && needs.test-ios.result != 'failure'
-      && needs.test-ios.result != 'cancelled'
+      && needs.test-ios.result == 'success'
       && needs.backend.result == 'success'
       && needs.build-ipa.result == 'success'
     runs-on: ubuntu-latest
