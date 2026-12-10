@@ -52,6 +52,10 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
     private(set) var etat = L("Clé API requise", "API key required")
     private(set) var derniereSynchronisation: Date?
     private(set) var sitesSauvegardes: [String] = []
+    /// Dernière restauration effective et sites concernés : l'interface dit ce
+    /// qui a été repris du serveur, au lieu de le faire en silence.
+    private(set) var derniereRestauration: Date?
+    private(set) var sitesRestaures: [String] = []
 
     private let client: CookiesAPIClientProtocol
     private var observateursInstallees = false
@@ -211,6 +215,10 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
             }
             await actualiserSessions()
             sitesSauvegardes = restaures
+            if !restaures.isEmpty {
+                sitesRestaures = restaures
+                derniereRestauration = Date()
+            }
             derniereEmpreinte = empreinte(sauvegarde.sites)
             derniereSynchronisation = Date()
             NotificationCenter.default.post(name: .pocketSessionsRestaurees, object: nil)

@@ -17,6 +17,23 @@ public enum KeychainStore {
 
     /// Lit la clé. Renvoie nil si elle n'est pas encore enregistrée.
     public static func get() -> String? {
+        value(service: service, account: account)
+    }
+
+    /// Écrit ou remplace la clé (ajout puis mise à jour en cas de doublon).
+    public static func set(_ valeur: String) throws {
+        try store(valeur, service: service, account: account)
+    }
+
+    /// Supprime la clé. Une clé déjà absente est considérée comme une réussite.
+    public static func delete() throws {
+        try remove(service: service, account: account)
+    }
+
+    // MARK: - Accès générique (un compte par secret)
+
+    /// Lit la valeur d'un couple service/compte. Renvoie nil si elle est absente.
+    public static func value(service: String, account: String) -> String? {
         let requete: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -30,8 +47,8 @@ public enum KeychainStore {
         return String(data: donnees, encoding: .utf8)
     }
 
-    /// Écrit ou remplace la clé (ajout puis mise à jour en cas de doublon).
-    public static func set(_ valeur: String) throws {
+    /// Écrit ou remplace la valeur d'un couple service/compte.
+    public static func store(_ valeur: String, service: String, account: String) throws {
         let identite: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -56,8 +73,8 @@ public enum KeychainStore {
         }
     }
 
-    /// Supprime la clé. Une clé déjà absente est considérée comme une réussite.
-    public static func delete() throws {
+    /// Supprime la valeur d'un couple service/compte. Une valeur absente est une réussite.
+    public static func remove(service: String, account: String) throws {
         let requete: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,

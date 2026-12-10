@@ -826,7 +826,7 @@ guard (200..<300).contains(httpResponse.statusCode) else {
 struct KDriveUploadButton: View {
     let files: [URL]
 
-    @AppStorage("kDriveApiToken") private var token = ""
+    @SecretStorage("kDriveApiToken") private var token = ""
     @AppStorage("kDriveId") private var driveId = ""
     @State private var showUpload = false
     @State private var showNotConfigured = false
@@ -958,7 +958,7 @@ struct KDriveSettingsDetailView: View {
 
     @State private var rateLimit = KDriveRateLimitCenter.shared
     @State private var now = Date()
-    @AppStorage("kDriveApiToken") private var token = ""
+    @SecretStorage("kDriveApiToken") private var token = ""
     @AppStorage("kDriveId") private var driveId = ""
     @AppStorage("kDriveDirectoryId") private var directoryId = "1"
     @AppStorage("kDriveDirectoryName") private var directoryName = ""

@@ -10,7 +10,7 @@ struct KDriveCollectionUploadAction: View {
     let collectionLabel: String
     let collectionID: String?
 
-    @AppStorage("kDriveApiToken") private var token = ""
+    @SecretStorage("kDriveApiToken") private var token = ""
     @AppStorage("kDriveId") private var driveId = ""
     @State private var showUpload = false
     @State private var showNotConfigured = false
@@ -1452,6 +1452,6 @@ struct KDriveUploadBanner: View {
         return L("\(bannerText). Touchez pour ouvrir les actions de nettoyage.", "\(bannerText). Tap to open cleanup actions.")
     }
 
-    @AppStorage("kDriveApiToken") private var kDriveToken = ""
+    @SecretStorage("kDriveApiToken") private var kDriveToken = ""
     @AppStorage("kDriveId") private var kDriveId = ""
 }

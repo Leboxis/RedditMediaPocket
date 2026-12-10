@@ -1,9 +1,40 @@
 import Foundation
 import MediaCore
 
-/// URL de base du Worker. Remplace l'hôte par celui affiché par `wrangler deploy`.
+/// URL de base du Worker.
+///
+/// Le déploiement du dépôt sert de valeur par défaut, mais l'adresse est
+/// réglable dans l'app : une installation ne doit pas envoyer ses comptes suivis
+/// et ses cookies de session vers le serveur de quelqu'un d'autre.
 public enum ConfigurationAPI {
-    public static let baseURL = URL(string: "https://mon-api.kedyaelfontaine.workers.dev/")!
+    /// Clé du réglage : l'adresse décidée par l'utilisateur (vide = défaut).
+    public static let baseURLDefaultsKey = "serverBaseURL"
+    /// Déploiement par défaut, celui décrit dans le README.
+    public static let defaultBaseURLString = "https://mon-api.kedyaelfontaine.workers.dev/"
+
+    /// Adresse effective : le réglage s'il est valide, sinon le défaut.
+    public static var baseURL: URL {
+        if let saisie = UserDefaults.standard.string(forKey: baseURLDefaultsKey),
+           let url = normalize(saisie) {
+            return url
+        }
+        return normalize(defaultBaseURLString) ?? URL(fileURLWithPath: "/")
+    }
+
+    /// Valide et normalise une adresse de serveur : HTTPS obligatoire, hôte
+    /// présent, chemin terminé par « / », sans requête ni fragment.
+    public static func normalize(_ brut: String) -> URL? {
+        let texte = brut.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !texte.isEmpty,
+              var composants = URLComponents(string: texte),
+              composants.scheme?.lowercased() == "https",
+              let hote = composants.host, !hote.isEmpty else { return nil }
+        composants.scheme = "https"
+        composants.query = nil
+        composants.fragment = nil
+        if !composants.path.hasSuffix("/") { composants.path += "/" }
+        return composants.url
+    }
 }
 
 /// Contrat du client, injectable dans les vues et les tests.

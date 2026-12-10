@@ -526,7 +526,7 @@ struct KDriveCollectionsStatusView: View {
     @State private var center = KDriveFreshnessCenter.shared
     @State private var batch = KDriveBatchController.shared
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("kDriveApiToken") private var token = ""
+    @SecretStorage("kDriveApiToken") private var token = ""
     @AppStorage("kDriveId") private var driveId = ""
     @AppStorage("kDriveDirectoryId") private var directoryId = "1"
     @AppStorage("kDriveDirectoryName") private var directoryName = ""

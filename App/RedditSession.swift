@@ -6,15 +6,53 @@ import MediaCore
 @Observable
 @MainActor final class RedditSession: NSObject, WKHTTPCookieStoreObserver {
     static let shared = RedditSession()
-    let store = WKWebsiteDataStore.default()
+    /// Profil WebKit persistant réservé à Reddit, sans partage avec les autres
+    /// sites ni avec le magasin par défaut de l'app (utilisé par les WebView
+    /// ordinaires). UUID constant : la session est retrouvée au prochain lancement.
+    let store = WKWebsiteDataStore(forIdentifier:
+        UUID(uuidString: "C4A1F2E7-5B8D-4E63-9A07-2D6C8B41E5F3")!)
+    /// Reprise unique depuis le magasin partagé des versions précédentes.
+    private static let migrationKey = "redditStoreIsolation.v1"
     private(set) var hasSession = false
     private(set) var revision = 0
     private(set) var clearing = false
     private override init() {
         super.init()
         store.httpCookieStore.add(self)
-        Task { await refresh() }
+        Task {
+            await Self.reprendreLesCookiesDuMagasinPartage()
+            await refresh()
+        }
     }
+
+    /// Les versions précédentes rangeaient les cookies Reddit dans le magasin
+    /// partagé de l'app : ils sont copiés dans le magasin isolé puis retirés du
+    /// magasin partagé. La session survit à la mise à jour, sans laisser de
+    /// cookies de connexion hors du profil Reddit.
+    private static func reprendreLesCookiesDuMagasinPartage() async {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: migrationKey) else { return }
+        let partage = WKWebsiteDataStore.default().httpCookieStore
+        let tous = await withCheckedContinuation { (continuation: CheckedContinuation<[HTTPCookie], Never>) in
+            partage.getAllCookies { continuation.resume(returning: $0) }
+        }
+        let cookiesReddit = tous.filter { SiteSession.reddit.accepte(domain: $0.domain) }
+        if !cookiesReddit.isEmpty {
+            let isole = shared.store.httpCookieStore
+            for cookie in cookiesReddit {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    isole.setCookie(cookie) { continuation.resume() }
+                }
+            }
+            for cookie in cookiesReddit {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    partage.delete(cookie) { continuation.resume() }
+                }
+            }
+        }
+        defaults.set(true, forKey: migrationKey)
+    }
+
     nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
         Task { @MainActor in await self.refresh() }
     }

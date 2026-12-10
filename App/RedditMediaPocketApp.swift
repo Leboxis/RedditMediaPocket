@@ -5,7 +5,11 @@ import Combine
 @main @MainActor struct RedditMediaPocketApp: App {
     @UIApplicationDelegateAdaptor(PocketAppDelegate.self) private var appDelegate
     @AppStorage(AppLanguage.defaultsKey) private var language = AppLanguage.current
-    init() { AppLanguage.initialize(); LegacyBackgroundCleanup.shared.runIfNeeded() }
+    init() {
+        AppLanguage.initialize()
+        LegacyBackgroundCleanup.shared.runIfNeeded()
+        SecretVault.shared.prechauffer()
+    }
     var body: some Scene { WindowGroup { ContentView().environment(\.locale, Locale(identifier: language)) } }
 }
 
@@ -51,7 +55,16 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             IdleTimerGuard.shared.scenePhaseDidChange(phase)
             if phase == .active { model.reloadIfFolderChanged() }
-            if phase == .background { model.stop() }
+            if phase == .background {
+                // Le parcours s'arrête proprement : iOS laisse le temps aux
+                // écritures en cours et au nettoyage des `.part` avant de
+                // suspendre l'app.
+                if model.running { BackgroundTransferGrace.shared.begin() }
+                model.stop()
+            }
+        }
+        .onChange(of: model.running) { _, running in
+            if !running { BackgroundTransferGrace.shared.end() }
         }
         .alert("Pocket", isPresented: Binding(
             get: { model.errorMessage != nil },

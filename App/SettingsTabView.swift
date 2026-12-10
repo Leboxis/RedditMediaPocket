@@ -35,7 +35,7 @@ private struct DownloadSettings: View {
     @State private var diagnosticsPresented = false
     @State private var logoutServiceTitle: String?
     @State private var logoutAction: (() async -> Void)?
-    @AppStorage("kDriveApiToken") private var kDriveToken = ""
+    @SecretStorage("kDriveApiToken") private var kDriveToken = ""
     @AppStorage("kDriveId") private var kDriveId = ""
     @AppStorage("kDriveDirectoryName") private var kDriveDirectoryName = ""
     @Environment(\.dismiss) private var dismiss
@@ -197,6 +197,17 @@ private struct DownloadSettings: View {
                         ),
                         tap: { Task { await sessions.synchroniser() } },
                         menuItems: cloudflareSessionsMenuItems)
+                    NavigationLink {
+                        ServerSettingsView()
+                    } label: {
+                        SettingsRow(
+                            symbol: "server.rack",
+                            tint: DS.onSurfaceMuted,
+                            title: L("Serveur", "Server"),
+                            status: ConfigurationAPI.baseURL.host ?? ConfigurationAPI.baseURL.absoluteString,
+                            tap: nil,
+                            showsChevron: true)
+                    }
                 } header: {
                     HStack {
                         Text("Cloudflare")

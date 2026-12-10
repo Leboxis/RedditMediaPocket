@@ -104,7 +104,7 @@ struct FollowingView: View {
     @State private var xEtats: [String: CompteSuiviEtat] = [:]
     @State private var tikTokEtats: [String: CompteSuiviEtat] = [:]
     @AppStorage(FollowingSortOrder.defaultsKey) private var sortOrderRaw = FollowingSortOrder.defaultOrder.rawValue
-    @AppStorage("kDriveApiToken") private var kDriveToken = ""
+    @SecretStorage("kDriveApiToken") private var kDriveToken = ""
     @AppStorage("kDriveId") private var kDriveId = ""
     @AppStorage("kDriveDirectoryId") private var kDriveDirectoryId = "1"
 

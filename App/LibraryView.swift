@@ -17,7 +17,7 @@ struct LibraryView: View {
     /// les sauvegardés ou les comptes suivis.
     let goToDownload: () -> Void
     @State private var kDriveFreshness = KDriveFreshnessCenter.shared
-    @AppStorage("kDriveApiToken") private var kDriveToken = ""
+    @SecretStorage("kDriveApiToken") private var kDriveToken = ""
     @AppStorage("kDriveId") private var kDriveId = ""
     @AppStorage("kDriveDirectoryId") private var kDriveDirectoryId = "1"
     @State private var selection: Selection?
