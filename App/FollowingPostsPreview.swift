@@ -88,7 +88,7 @@ struct FollowingPostsPreview: View {
                     gallery: false,
                     feedID: post.id,
                     galleryID: nil,
-                    thumbnail: nil,
+                    thumbnail: post.media[index].thumbnail,
                     model: model
                 )
             }

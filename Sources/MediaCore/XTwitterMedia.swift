@@ -30,10 +30,15 @@ public struct XMedia: Hashable, Sendable {
     public let width: Int
     public let height: Int
     public let bitrate: Int
+    /// Vignette publiée avec la vidéo ou le GIF (`media_url_https`) : elle sert
+    /// d'aperçu avant lecture. `nil` pour une image, dont `url` est déjà l'image.
+    public let thumbnail: URL?
 
-    public init(id: String, kind: Kind, url: URL, width: Int, height: Int, bitrate: Int) {
+    public init(id: String, kind: Kind, url: URL, width: Int, height: Int, bitrate: Int,
+                thumbnail: URL? = nil) {
         self.id = id; self.kind = kind; self.url = url
         self.width = width; self.height = height; self.bitrate = bitrate
+        self.thumbnail = thumbnail
     }
 }
 
@@ -242,7 +247,18 @@ public enum XTwitterMedia {
         }
         guard let chosen = bestURL else { return nil }
         return XMedia(id: id, kind: type == "animated_gif" ? .gif : .video,
-                      url: chosen, width: width, height: height, bitrate: bestBitrate)
+                      url: chosen, width: width, height: height, bitrate: bestBitrate,
+                      thumbnail: poster(entry))
+    }
+
+    /// Vignette d'une vidéo X : `media_url_https` désigne une image
+    /// `pbs.twimg.com`, servie en petite taille pour l'aperçu.
+    private static func poster(_ entry: [String: Any]) -> URL? {
+        guard let raw = text(entry, "media_url_https"),
+              var components = URLComponents(string: raw) else { return nil }
+        components.queryItems = [URLQueryItem(name: "name", value: "small")]
+        guard let url = components.url, isMediaHost(url) else { return nil }
+        return url
     }
 
     /// Seuls les hôtes de publication de X sont acceptés : une URL d'hôte tiers

@@ -9,7 +9,8 @@ final class FollowingPreviewTests: XCTestCase {
                 XMedia(id: "11", kind: .image, url: URL(string: "https://pbs.twimg.com/media/a.jpg")!,
                        width: 100, height: 100, bitrate: 0),
                 XMedia(id: "12", kind: .gif, url: URL(string: "https://video.twimg.com/b.mp4")!,
-                       width: 100, height: 100, bitrate: 320_000)
+                       width: 100, height: 100, bitrate: 320_000,
+                       thumbnail: URL(string: "https://pbs.twimg.com/poster.jpg?name=small"))
             ])
         ]
 
@@ -21,6 +22,9 @@ final class FollowingPreviewTests: XCTestCase {
         XCTAssertEqual(apercu[0].media.map(\.id), ["11", "12"])
         XCTAssertEqual(apercu[0].imageCount, 1)
         XCTAssertEqual(apercu[0].videoCount, 1)
+        XCTAssertNil(apercu[0].media[0].thumbnail)
+        XCTAssertEqual(apercu[0].media[1].thumbnail?.absoluteString,
+                       "https://pbs.twimg.com/poster.jpg?name=small")
     }
 
     func testPostXSansMediaExploitableEstEcarté() {
@@ -31,7 +35,8 @@ final class FollowingPreviewTests: XCTestCase {
     func testPostTikTokMappeDiaporamaEtVideo() {
         let posts = [
             TikTokPost(id: "9", text: "vidéo", publishedAt: nil, media: [
-                TikTokMedia(id: "91", kind: .video, url: URL(string: "https://v16.tiktokcdn.com/a.mp4")!)
+                TikTokMedia(id: "91", kind: .video, url: URL(string: "https://v16.tiktokcdn.com/a.mp4")!,
+                            thumbnail: URL(string: "https://p16.tiktokcdn.com/cover.jpg"))
             ]),
             TikTokPost(id: "10", text: "diaporama", publishedAt: nil, media: [
                 TikTokMedia(id: "101", kind: .image, url: URL(string: "https://p16.tiktokcdn.com/1.jpg")!),
@@ -44,6 +49,8 @@ final class FollowingPreviewTests: XCTestCase {
         XCTAssertEqual(apercu.map(\.id), ["9", "10"])
         XCTAssertEqual(apercu[0].videoCount, 1)
         XCTAssertEqual(apercu[0].imageCount, 0)
+        XCTAssertEqual(apercu[0].media[0].thumbnail?.absoluteString,
+                       "https://p16.tiktokcdn.com/cover.jpg")
         XCTAssertEqual(apercu[1].videoCount, 0)
         XCTAssertEqual(apercu[1].imageCount, 2)
     }

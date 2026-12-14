@@ -1313,8 +1313,10 @@ struct FollowingMediaCard: View {
                 Image(uiImage: image).resizable().scaledToFit()
             } else if !imageLoaded {
                 ProgressView()
-            } else {
-                Label(L("Aperçu indisponible", "Preview unavailable"), systemImage: video ? "video" : "photo")
+            } else if !video {
+                // Une vidéo sans vignette publiée n'a pas d'aperçu manquant :
+                // le bouton de lecture ci-dessous suffit, sans message d'échec.
+                Label(L("Aperçu indisponible", "Preview unavailable"), systemImage: "photo")
                     .font(.caption).foregroundStyle(DS.onSurfaceMuted)
             }
             if opening {

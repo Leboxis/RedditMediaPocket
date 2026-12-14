@@ -590,4 +590,32 @@ final class TikTokTests: XCTestCase {
         // `URL.path` retire le slash final : l'adresse complète le porte.
         XCTAssertTrue(url.absoluteString.hasPrefix("https://www.tiktok.com/api/collection/item_list/?"))
     }
+
+    /// La vignette d'une vidéo TikTok est `video.cover` : sans elle, l'aperçu
+    /// n'aurait rien à montrer avant de lancer la lecture.
+    func testParseItemListKeepsVideoCover() throws {
+        let json = #"""
+        {"itemList":[{"id":"7301","desc":"","video":{
+          "playAddr":"https://v16-webapp-prime.tiktok.com/video/a.mp4",
+          "cover":{"urlList":["https://p16-sign-va.tiktokcdn.com/obj/cover.jpg"]}}}],"hasMore":0}
+        """#
+
+        let page = try TikTokWeb.parseItemList(Data(json.utf8))
+        let media = try XCTUnwrap(page.posts.first?.media.first)
+
+        XCTAssertEqual(media.thumbnail?.absoluteString,
+                       "https://p16-sign-va.tiktokcdn.com/obj/cover.jpg")
+    }
+
+    func testParseItemListWithoutCoverHasNoThumbnail() throws {
+        let json = #"""
+        {"itemList":[{"id":"7301","desc":"","video":{
+          "playAddr":"https://v16-webapp-prime.tiktok.com/video/a.mp4"}}],"hasMore":0}
+        """#
+
+        let page = try TikTokWeb.parseItemList(Data(json.utf8))
+        let media = try XCTUnwrap(page.posts.first?.media.first)
+
+        XCTAssertNil(media.thumbnail)
+    }
 }

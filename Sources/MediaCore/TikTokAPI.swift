@@ -541,9 +541,14 @@ public struct TikTokMedia: Hashable, Sendable {
     /// `nil` pour les images ; une vidéo sans variante annoncée est étiquetée
     /// du champ de repli utilisé.
     public let quality: String?
+    /// Vignette publiée avec la vidéo (`cover`) : elle sert d'aperçu avant
+    /// lecture. `nil` pour une image, dont `url` est déjà l'image.
+    public let thumbnail: URL?
 
-    public init(id: String, kind: Kind, url: URL, mirrors: [URL] = [], quality: String? = nil) {
+    public init(id: String, kind: Kind, url: URL, mirrors: [URL] = [], quality: String? = nil,
+                thumbnail: URL? = nil) {
         self.id = id; self.kind = kind; self.url = url; self.mirrors = mirrors; self.quality = quality
+        self.thumbnail = thumbnail
     }
 }
 
@@ -901,7 +906,8 @@ public enum TikTokWeb {
             bestLabel = "\(gear) (\(bitrate / 1000) kbps)"
         }
         if let url = bestURL, seen.insert(url.absoluteString).inserted {
-            out.append(TikTokMedia(id: itemID(item), kind: .video, url: url, mirrors: bestMirrors, quality: bestLabel))
+            out.append(TikTokMedia(id: itemID(item), kind: .video, url: url, mirrors: bestMirrors,
+                                   quality: bestLabel, thumbnail: cover(video)))
             return out
         }
         // Repli `playAddr`/`downloadAddr` simples : l'autre champ sert de
@@ -916,9 +922,21 @@ public enum TikTokWeb {
         if let url = fallback.first, seen.insert(url.absoluteString).inserted {
             var mirrors: [URL] = []
             for mirror in fallback.filter({ $0 != url && isPlayableMediaHost($0) }) where !mirrors.contains(mirror) { mirrors.append(mirror) }
-            out.append(TikTokMedia(id: itemID(item), kind: .video, url: url, mirrors: mirrors, quality: "playAddr (standard)"))
+            out.append(TikTokMedia(id: itemID(item), kind: .video, url: url, mirrors: mirrors,
+                                   quality: "playAddr (standard)", thumbnail: cover(video)))
         }
         return out
+    }
+
+    /// Vignette d'une vidéo TikTok : `cover`, puis `originCover` et
+    /// `dynamicCover`. `nil` si la réponse n'en publie aucune.
+    private static func cover(_ video: [String: Any]?) -> URL? {
+        for key in ["cover", "originCover", "dynamicCover"] {
+            let node = dictionary(video, key)
+            let candidate = firstURL(node, "urlList") ?? firstURL(node, "UrlList")
+            if let candidate, isPlayableMediaHost(candidate) { return candidate }
+        }
+        return nil
     }
 
     private static func itemID(_ item: [String: Any]) -> String {

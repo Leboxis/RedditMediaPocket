@@ -6,11 +6,16 @@ public struct FollowingPreviewMedia: Hashable, Identifiable, Sendable {
     public let id: String
     public let url: URL
     public let isVideo: Bool
+    /// Vignette publiée pour une vidéo, affichée avant lecture. `nil` quand la
+    /// plateforme n'en publie pas : la carte montre alors le bouton de lecture
+    /// seul, sans annoncer un aperçu manquant.
+    public let thumbnail: URL?
 
-    public init(id: String, url: URL, isVideo: Bool) {
+    public init(id: String, url: URL, isVideo: Bool, thumbnail: URL? = nil) {
         self.id = id
         self.url = url
         self.isVideo = isVideo
+        self.thumbnail = thumbnail
     }
 }
 
@@ -39,7 +44,8 @@ public extension FollowingPreviewPost {
     static func fromX(_ posts: [XPost]) -> [FollowingPreviewPost] {
         posts.compactMap { post in
             let medias = post.media.map {
-                FollowingPreviewMedia(id: $0.id, url: $0.url, isVideo: $0.kind != .image)
+                FollowingPreviewMedia(id: $0.id, url: $0.url, isVideo: $0.kind != .image,
+                                      thumbnail: $0.thumbnail)
             }
             guard !medias.isEmpty else { return nil }
             return FollowingPreviewPost(id: post.id, text: post.text,
@@ -52,7 +58,8 @@ public extension FollowingPreviewPost {
     static func fromTikTok(_ posts: [TikTokPost]) -> [FollowingPreviewPost] {
         posts.compactMap { post in
             let medias = post.media.map {
-                FollowingPreviewMedia(id: $0.id, url: $0.url, isVideo: $0.kind == .video)
+                FollowingPreviewMedia(id: $0.id, url: $0.url, isVideo: $0.kind == .video,
+                                      thumbnail: $0.thumbnail)
             }
             guard !medias.isEmpty else { return nil }
             return FollowingPreviewPost(id: post.id, text: post.text,

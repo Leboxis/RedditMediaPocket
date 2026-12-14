@@ -32,6 +32,11 @@ description de release.
 - **Sélection multiple.** Un mode sélection marque, retire la coche ou supprime
   plusieurs comptes d'un geste. Le téléchargement reste ligne par ligne : le
   parcours ne traite qu'une source à la fois.
+- **Vignettes des vidéos dans l'aperçu.** Une vidéo X ou TikTok affichait
+  « Aperçu indisponible » alors que la plateforme publie un poster avec elle :
+  `XMedia.thumbnail` reprend `media_url_https` (`name=small`) et
+  `TikTokMedia.thumbnail` reprend `video.cover`. À défaut de poster, la carte ne
+  montre plus que la pastille de lecture, sans message d'échec.
 
 ## Sécurité des secrets, sessions isolées et tests du serveur
 

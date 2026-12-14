@@ -612,4 +612,58 @@ final class XTwitterTests: XCTestCase {
             XCTAssertEqual(FilenamePolicy.xMediaID(inFileName: "\(bare).\(ext)"), key)
         }
     }
+
+    /// La vignette d'une vidéo X est publiée avec le média (`media_url_https`) :
+    /// sans elle, l'aperçu ne peut rien montrer avant la lecture alors que X
+    /// fournit le poster.
+    func testVideoKeepsItsPoster() throws {
+        let entry: [String: Any] = [
+            "type": "video",
+            "media_key": "7_1234567890",
+            "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/poster.jpg",
+            "original_info": ["width": 1280, "height": 720],
+            "video_info": ["variants": [
+                ["content_type": "video/mp4", "url": "https://video.twimg.com/v/480.mp4", "bitrate": 832_000],
+                ["content_type": "video/mp4", "url": "https://video.twimg.com/v/720.mp4", "bitrate": 2_176_000],
+                ["content_type": "application/x-mpegURL", "url": "https://video.twimg.com/v/playlist.m3u8"]
+            ]]
+        ]
+
+        let media = try XCTUnwrap(XTwitterMedia.bestVariant(entry))
+
+        XCTAssertEqual(media.kind, .video)
+        XCTAssertEqual(media.url.absoluteString, "https://video.twimg.com/v/720.mp4")
+        XCTAssertEqual(media.thumbnail?.absoluteString,
+                       "https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/poster.jpg?name=small")
+    }
+
+    func testAnimatedGifWithoutPosterHasNoThumbnail() throws {
+        let entry: [String: Any] = [
+            "type": "animated_gif",
+            "media_key": "16_42",
+            "video_info": ["variants": [
+                ["content_type": "video/mp4", "url": "https://video.twimg.com/tweet_video/a.mp4", "bitrate": 0]
+            ]]
+        ]
+
+        let media = try XCTUnwrap(XTwitterMedia.bestVariant(entry))
+
+        XCTAssertEqual(media.kind, .gif)
+        XCTAssertNil(media.thumbnail)
+    }
+
+    /// Une image n'a pas de vignette distincte : son `url` est déjà l'image.
+    func testPhotoHasNoSeparateThumbnail() throws {
+        let entry: [String: Any] = [
+            "type": "photo",
+            "media_key": "3_42",
+            "media_url_https": "https://pbs.twimg.com/media/a.jpg",
+            "original_info": ["width": 900, "height": 1200]
+        ]
+
+        let media = try XCTUnwrap(XTwitterMedia.bestVariant(entry))
+
+        XCTAssertEqual(media.url.absoluteString, "https://pbs.twimg.com/media/a.jpg?name=orig")
+        XCTAssertNil(media.thumbnail)
+    }
 }

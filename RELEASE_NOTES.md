@@ -14,6 +14,9 @@ Suivis : ajout par lot vérifié, aperçu X et TikTok, recherche et sélection.
   part et synchronisé avec le serveur.
 - **Aperçu des comptes X et TikTok.** Toucher un compte montre ses médias
   récents avant tout téléchargement, comme pour Reddit.
+- **Vidéos illustrées dans l'aperçu.** Les vidéos affichent désormais la
+  vignette publiée par la plateforme au lieu d'un « Aperçu indisponible » ; la
+  lecture au toucher ne change pas.
 - **Recherche, filtres et tri.** Recherche sans distinction de casse ni
   d'accent, filtres « sans la coche », « jamais lancés », « absents de kDrive »,
   ordre « Téléchargés récemment » et compteur de comptes affichés.
