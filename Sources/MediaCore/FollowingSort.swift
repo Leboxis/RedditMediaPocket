@@ -4,6 +4,7 @@ import Foundation
 public enum FollowingSortOrder: String, CaseIterable, Identifiable, Sendable {
     case kDriveFirst
     case alphabetical
+    case recentlyDownloaded
 
     public static let defaultsKey = "following.sortOrder"
     public static let defaultOrder: FollowingSortOrder = .kDriveFirst
@@ -16,6 +17,8 @@ public enum FollowingSortOrder: String, CaseIterable, Identifiable, Sendable {
             return L("Présents sur kDrive d'abord", "On kDrive first")
         case .alphabetical:
             return L("Ordre alphabétique (A–Z)", "Alphabetical (A–Z)")
+        case .recentlyDownloaded:
+            return L("Téléchargés récemment", "Recently downloaded")
         }
     }
 
@@ -25,6 +28,8 @@ public enum FollowingSortOrder: String, CaseIterable, Identifiable, Sendable {
             return "icloud.fill"
         case .alphabetical:
             return "textformat.abc"
+        case .recentlyDownloaded:
+            return "clock.arrow.circlepath"
         }
     }
 
@@ -57,7 +62,14 @@ public enum FollowingSortOrder: String, CaseIterable, Identifiable, Sendable {
     /// - En mode `.kDriveFirst`, les comptes présents sur kDrive sont mis en avant,
     ///   chaque groupe étant trié par ordre alphabétique insensible à la casse.
     /// - En mode `.alphabetical`, tous les comptes sont triés de A à Z.
-    public func sorted(_ names: [String], isOnKDrive: (String) -> Bool) -> [String] {
+    /// - En mode `.recentlyDownloaded`, le dernier téléchargement le plus récent
+    ///   passe en tête ; les comptes jamais lancés ferment la liste par ordre
+    ///   alphabétique, faute de date à comparer.
+    public func sorted(
+        _ names: [String],
+        isOnKDrive: (String) -> Bool,
+        lastDownload: (String) -> Date? = { _ in nil }
+    ) -> [String] {
         switch self {
         case .alphabetical:
             return names.sorted {
@@ -66,6 +78,22 @@ public enum FollowingSortOrder: String, CaseIterable, Identifiable, Sendable {
         case .kDriveFirst:
             let groups = Self.partition(names, isOnKDrive: isOnKDrive)
             return groups.onKDrive + groups.others
+        case .recentlyDownloaded:
+            var dates: [String: Date] = [:]
+            dates.reserveCapacity(names.count)
+            for name in names {
+                if let date = lastDownload(name) { dates[name] = date }
+            }
+            return names.sorted { gauche, droite in
+                if let gaucheDate = dates[gauche], let droiteDate = dates[droite] {
+                    if gaucheDate != droiteDate { return gaucheDate > droiteDate }
+                } else if dates[gauche] != nil {
+                    return true
+                } else if dates[droite] != nil {
+                    return false
+                }
+                return gauche.localizedCaseInsensitiveCompare(droite) == .orderedAscending
+            }
         }
     }
 }
