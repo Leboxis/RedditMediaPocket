@@ -26,6 +26,36 @@ public struct CompteSuiviEtat: Codable, Sendable, Equatable {
     }
 }
 
+/// Ce qu'un ajout manuel a retenu, ignoré ou refusé. Les trois listes portent
+/// les pseudos tels qu'ils ont été compris, dans l'ordre de la saisie.
+public struct SuiviAjoutResultat: Sendable, Equatable {
+    public var ajoutes: [String] = []
+    public var dejaSuivis: [String] = []
+    public var refuses: [String] = []
+
+    public init(ajoutes: [String] = [], dejaSuivis: [String] = [], refuses: [String] = []) {
+        self.ajoutes = ajoutes
+        self.dejaSuivis = dejaSuivis
+        self.refuses = refuses
+    }
+
+    public var isEmpty: Bool {
+        ajoutes.isEmpty && dejaSuivis.isEmpty && refuses.isEmpty
+    }
+}
+
+/// Résultat de la vérification d'un compte avant son ajout : le pseudo tel que
+/// la plateforme l'écrit, et si l'app a réellement pu interroger la plateforme.
+public struct SuiviResolution: Sendable, Equatable {
+    public let pseudo: String
+    public let verifie: Bool
+
+    public init(pseudo: String, verifie: Bool) {
+        self.pseudo = pseudo
+        self.verifie = verifie
+    }
+}
+
 /// Plateforme d'un compte suivi dans l'écran Suivis et la synchro Cloudflare.
 public enum PlateformeSuivi: String, CaseIterable, Identifiable, Sendable {
     case reddit
@@ -48,6 +78,11 @@ public enum SuiviStore {
     public static let cleEtatsTikTok = "following.tiktok.etats"
     public static let cleListeTikTok = "following.tiktok.liste"
     public static let cleMarquesTikTok = "following.tiktok.downloadedUsernames"
+
+    /// Comptes Reddit ajoutés à la main. La liste Reddit est servie par Reddit
+    /// lui-même : sans cette provenance, un rechargement effacerait un compte
+    /// suivi hors de la liste d'amis.
+    public static let cleManuelsReddit = "following.reddit.manuels"
 
     private static func cleEtats(pour plateforme: PlateformeSuivi) -> String {
         switch plateforme {
@@ -207,6 +242,57 @@ public enum SuiviStore {
         }
     }
 
+    /// Liste des comptes Reddit ajoutés à la main, hors de la liste d'amis.
+    public static func chargerSuivisRedditManuels(defaults: UserDefaults = .standard) -> [String] {
+        guard let donnees = defaults.data(forKey: cleManuelsReddit),
+              let pseudos = try? JSONDecoder().decode([String].self, from: donnees) else { return [] }
+        return normaliserListe(pseudos)
+    }
+
+    public static func enregistrerSuivisRedditManuels(_ pseudos: [String], defaults: UserDefaults = .standard, notifier: Bool = true) {
+        let propre = normaliserListe(pseudos)
+        guard propre != chargerSuivisRedditManuels(defaults: defaults) else { return }
+        guard let donnees = try? JSONEncoder().encode(propre) else { return }
+        defaults.set(donnees, forKey: cleManuelsReddit)
+        if notifier {
+            NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
+        }
+    }
+
+    /// Ajoute les comptes ajoutés à la main à la liste servie par la plateforme,
+    /// sans doublon et sans toucher à l'ordre de celle-ci.
+    public static func fusionnerListes(_ distants: [String], manuels: [String]) -> [String] {
+        var resultat = normaliserListe(distants)
+        var cles = Set(resultat.map { $0.lowercased() })
+        for manuel in normaliserListe(manuels) where cles.insert(manuel.lowercased()).inserted {
+            resultat.append(manuel)
+        }
+        return resultat
+    }
+
+    /// Enregistre la liste telle que la plateforme la sert. Pour Reddit, les
+    /// comptes ajoutés à la main sont conservés : ils ne figurent pas dans la
+    /// liste d'amis et un rechargement les effacerait.
+    public static func enregistrerListeDistante(
+        _ pseudos: [String],
+        plateforme: PlateformeSuivi = .reddit,
+        defaults: UserDefaults = .standard,
+        notifier: Bool = true
+    ) {
+        let distants = normaliserListe(pseudos)
+        switch plateforme {
+        case .reddit:
+            enregistrerListe(
+                fusionnerListes(distants, manuels: chargerSuivisRedditManuels(defaults: defaults)),
+                plateforme: .reddit,
+                defaults: defaults,
+                notifier: notifier
+            )
+        case .x, .tiktok:
+            enregistrerListe(distants, plateforme: plateforme, defaults: defaults, notifier: notifier)
+        }
+    }
+
     /// Ajoute manuellement un pseudo X (accepte `@pseudo`, `pseudo`, `tw/pseudo` ou une URL x.com).
     @discardableResult
     public static func ajouterSuiviX(_ saisie: String, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
@@ -219,23 +305,66 @@ public enum SuiviStore {
         try ajouterSuiviManuel(saisie, plateforme: .tiktok, defaults: defaults, notifier: notifier)
     }
 
+    /// Valide une saisie et renvoie le pseudo tel que la plateforme l'écrit.
+    public static func normaliserPseudo(_ saisie: String, plateforme: PlateformeSuivi) throws -> String {
+        switch plateforme {
+        case .x: return try XTwitterAPI.username(saisie)
+        case .tiktok: return try TikTokAPI.username(saisie)
+        case .reddit: return try MediaExtractor.username(saisie)
+        }
+    }
+
+    /// Découpe une saisie multiple : retours à la ligne, virgules, points-virgules
+    /// et espaces séparent les pseudos. Une adresse de profil collée reste d'un
+    /// seul bloc, elle n'en contient aucun.
+    public static func decouperSaisie(_ saisie: String) -> [String] {
+        saisie.components(separatedBy: CharacterSet(charactersIn: " ,;\n\r\t"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Ajoute une ou plusieurs saisies d'un coup, sans s'arrêter au premier
+    /// refus : l'appelant peut ainsi afficher ce qui est entré, ce qui existait
+    /// déjà et ce qui n'a pas été compris.
+    @discardableResult
+    public static func ajouterSuivisManuels(
+        _ saisie: String,
+        plateforme: PlateformeSuivi,
+        defaults: UserDefaults = .standard,
+        notifier: Bool = true
+    ) -> SuiviAjoutResultat {
+        var liste = chargerListe(plateforme: plateforme, defaults: defaults)
+        var cles = Set(liste.map { $0.lowercased() })
+        var resultat = SuiviAjoutResultat()
+        for brut in decouperSaisie(saisie) {
+            guard let pseudo = try? normaliserPseudo(brut, plateforme: plateforme) else {
+                resultat.refuses.append(brut)
+                continue
+            }
+            guard cles.insert(pseudo.lowercased()).inserted else {
+                resultat.dejaSuivis.append(pseudo)
+                continue
+            }
+            liste.append(pseudo)
+            resultat.ajoutes.append(pseudo)
+        }
+        guard !resultat.ajoutes.isEmpty else { return resultat }
+        enregistrerListe(liste, plateforme: plateforme, defaults: defaults, notifier: notifier)
+        if plateforme == .reddit {
+            enregistrerSuivisRedditManuels(
+                chargerSuivisRedditManuels(defaults: defaults) + resultat.ajoutes,
+                defaults: defaults,
+                notifier: notifier
+            )
+        }
+        return resultat
+    }
+
     /// Ajoute manuellement un pseudo X ou TikTok en validant son format.
     @discardableResult
     public static func ajouterSuiviManuel(_ saisie: String, plateforme: PlateformeSuivi, defaults: UserDefaults = .standard, notifier: Bool = true) throws -> String {
-        let pseudo: String
-        switch plateforme {
-        case .x:
-            pseudo = try XTwitterAPI.username(saisie)
-        case .tiktok:
-            pseudo = try TikTokAPI.username(saisie)
-        case .reddit:
-            pseudo = try MediaExtractor.username(saisie)
-        }
-        var liste = chargerListe(plateforme: plateforme, defaults: defaults)
-        if !liste.contains(where: { $0.caseInsensitiveCompare(pseudo) == .orderedSame }) {
-            liste.append(pseudo)
-            enregistrerListe(liste, plateforme: plateforme, defaults: defaults, notifier: notifier)
-        }
+        let pseudo = try normaliserPseudo(saisie, plateforme: plateforme)
+        ajouterSuivisManuels(pseudo, plateforme: plateforme, defaults: defaults, notifier: notifier)
         return pseudo
     }
 
@@ -254,6 +383,13 @@ public enum SuiviStore {
         let liste = chargerListe(plateforme: plateforme, defaults: defaults)
             .filter { $0.caseInsensitiveCompare(pseudo) != .orderedSame }
         enregistrerListe(liste, plateforme: plateforme, defaults: defaults, notifier: notifier)
+        guard plateforme == .reddit else { return }
+        enregistrerSuivisRedditManuels(
+            chargerSuivisRedditManuels(defaults: defaults)
+                .filter { $0.caseInsensitiveCompare(pseudo) != .orderedSame },
+            defaults: defaults,
+            notifier: notifier
+        )
     }
 
     /// Renomme un suivi manuel (X ou TikTok) en gardant sa place dans la liste et
@@ -266,12 +402,7 @@ public enum SuiviStore {
         defaults: UserDefaults = .standard,
         notifier: Bool = true
     ) throws -> String {
-        let nouveauPseudo: String
-        switch plateforme {
-        case .x: nouveauPseudo = try XTwitterAPI.username(saisie)
-        case .tiktok: nouveauPseudo = try TikTokAPI.username(saisie)
-        case .reddit: nouveauPseudo = try MediaExtractor.username(saisie)
-        }
+        let nouveauPseudo = try normaliserPseudo(saisie, plateforme: plateforme)
 
         var liste = chargerListe(plateforme: plateforme, defaults: defaults)
         guard let index = liste.firstIndex(where: { $0.caseInsensitiveCompare(pseudoActuel) == .orderedSame }) else {
@@ -414,9 +545,11 @@ public struct PocketSnapshot: Codable {
     public var suivisTikTok: [String]
     /// Statut TikTok (coche, dernier téléchargement, dernier upload) indexé par pseudo en minuscules.
     public var comptesTikTok: [String: CompteSuiviEtat]
+    /// Comptes Reddit ajoutés à la main, que la liste d'amis ne porte pas.
+    public var suivisManuelsReddit: [String]
 
     private enum CodingKeys: String, CodingKey {
-        case suivis, comptes, suivisX, comptesX, suivisTikTok, comptesTikTok
+        case suivis, comptes, suivisX, comptesX, suivisTikTok, comptesTikTok, suivisManuelsReddit
     }
 
     public init(
@@ -425,7 +558,8 @@ public struct PocketSnapshot: Codable {
         suivisX: [String] = [],
         comptesX: [String: CompteSuiviEtat] = [:],
         suivisTikTok: [String] = [],
-        comptesTikTok: [String: CompteSuiviEtat] = [:]
+        comptesTikTok: [String: CompteSuiviEtat] = [:],
+        suivisManuelsReddit: [String] = []
     ) {
         self.suivis = SuiviStore.normaliserListe(suivis)
         self.comptes = comptes
@@ -433,6 +567,7 @@ public struct PocketSnapshot: Codable {
         self.comptesX = comptesX
         self.suivisTikTok = SuiviStore.normaliserListe(suivisTikTok)
         self.comptesTikTok = comptesTikTok
+        self.suivisManuelsReddit = SuiviStore.normaliserListe(suivisManuelsReddit)
     }
 
     /// Tolère une ancienne copie qui ne contenait pas certains champs.
@@ -447,6 +582,8 @@ public struct PocketSnapshot: Codable {
         let brutsTikTok = try conteneur.decodeIfPresent([String].self, forKey: .suivisTikTok) ?? []
         suivisTikTok = SuiviStore.normaliserListe(brutsTikTok)
         comptesTikTok = try conteneur.decodeIfPresent([String: CompteSuiviEtat].self, forKey: .comptesTikTok) ?? [:]
+        let brutsManuels = try conteneur.decodeIfPresent([String].self, forKey: .suivisManuelsReddit) ?? []
+        suivisManuelsReddit = SuiviStore.normaliserListe(brutsManuels)
     }
 
     private static func fusionnerEtats(plateforme: PlateformeSuivi, defaults: UserDefaults) -> [String: CompteSuiviEtat] {
@@ -471,13 +608,15 @@ public struct PocketSnapshot: Codable {
             suivisX: SuiviStore.chargerListe(plateforme: .x, defaults: defaults),
             comptesX: fusionnerEtats(plateforme: .x, defaults: defaults),
             suivisTikTok: SuiviStore.chargerListe(plateforme: .tiktok, defaults: defaults),
-            comptesTikTok: fusionnerEtats(plateforme: .tiktok, defaults: defaults)
+            comptesTikTok: fusionnerEtats(plateforme: .tiktok, defaults: defaults),
+            suivisManuelsReddit: SuiviStore.chargerSuivisRedditManuels(defaults: defaults)
         )
     }
 
     @MainActor
     public func appliquer(defaults: UserDefaults = .standard) {
         SuiviStore.enregistrerListe(suivis, plateforme: .reddit, defaults: defaults, notifier: false)
+        SuiviStore.enregistrerSuivisRedditManuels(suivisManuelsReddit, defaults: defaults, notifier: false)
         SuiviStore.enregistrer(comptes, plateforme: .reddit, defaults: defaults, notifier: false)
         SuiviStore.enregistrerMarques(
             Set(comptes.filter { $0.value.marque }.keys),

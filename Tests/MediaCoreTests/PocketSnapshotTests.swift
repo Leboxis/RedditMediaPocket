@@ -270,6 +270,30 @@ final class PocketSnapshotTests: XCTestCase {
         XCTAssertEqual(SuiviStore.chargerListe(plateforme: .tiktok, defaults: cible), ["Alice.TT"])
     }
 
+    /// Un compte Reddit ajouté à la main doit traverser la sauvegarde serveur,
+    /// sinon une réinstallation le perdrait dès la première lecture d'amis.
+    @MainActor
+    func testSuivisRedditManuelsSontSynchronisesEtConserves() throws {
+        _ = try SuiviStore.ajouterSuiviManuel("manuel1", plateforme: .reddit, defaults: defaults, notifier: false)
+        SuiviStore.enregistrerListeDistante(["remote1"], plateforme: .reddit, defaults: defaults, notifier: false)
+
+        let capture = PocketSnapshot.capturer(defaults: defaults)
+        XCTAssertEqual(capture.suivis, ["remote1", "manuel1"])
+        XCTAssertEqual(capture.suivisManuelsReddit, ["manuel1"])
+
+        let cibleSuite = "PocketSnapshotTests.manuels.\(UUID().uuidString)"
+        let cible = UserDefaults(suiteName: cibleSuite)!
+        defer { cible.removePersistentDomain(forName: cibleSuite) }
+
+        let octets = try XCTUnwrap(capture.jsonValue?.donneesJSON())
+        let restaure = try JSONDecoder().decode(PocketSnapshot.self, from: octets)
+        restaure.appliquer(defaults: cible)
+
+        XCTAssertEqual(SuiviStore.chargerSuivisRedditManuels(defaults: cible), ["manuel1"])
+        SuiviStore.enregistrerListeDistante(["remote2"], plateforme: .reddit, defaults: cible, notifier: false)
+        XCTAssertEqual(SuiviStore.chargerListe(plateforme: .reddit, defaults: cible), ["remote2", "manuel1"])
+    }
+
     @MainActor
     func testSuiviStoreCacheInvalidatesOnDirectStandardDefaultsWrite() throws {
         let defaults = UserDefaults.standard

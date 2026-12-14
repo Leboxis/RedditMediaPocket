@@ -1,0 +1,50 @@
+import Foundation
+import XCTest
+@testable import MediaCore
+
+final class FollowingPreviewTests: XCTestCase {
+    func testPostXMappeSesMediasEtLeurNature() {
+        let posts = [
+            XPost(id: "1", text: "deux médias", publishedAt: Date(timeIntervalSince1970: 1_760_000_000), media: [
+                XMedia(id: "11", kind: .image, url: URL(string: "https://pbs.twimg.com/media/a.jpg")!,
+                       width: 100, height: 100, bitrate: 0),
+                XMedia(id: "12", kind: .gif, url: URL(string: "https://video.twimg.com/b.mp4")!,
+                       width: 100, height: 100, bitrate: 320_000)
+            ])
+        ]
+
+        let apercu = FollowingPreviewPost.fromX(posts)
+
+        XCTAssertEqual(apercu.count, 1)
+        XCTAssertEqual(apercu[0].id, "1")
+        XCTAssertEqual(apercu[0].text, "deux médias")
+        XCTAssertEqual(apercu[0].media.map(\.id), ["11", "12"])
+        XCTAssertEqual(apercu[0].imageCount, 1)
+        XCTAssertEqual(apercu[0].videoCount, 1)
+    }
+
+    func testPostXSansMediaExploitableEstEcarté() {
+        let post = XPost(id: "1", text: "texte seul", publishedAt: nil, media: [])
+        XCTAssertTrue(FollowingPreviewPost.fromX([post]).isEmpty)
+    }
+
+    func testPostTikTokMappeDiaporamaEtVideo() {
+        let posts = [
+            TikTokPost(id: "9", text: "vidéo", publishedAt: nil, media: [
+                TikTokMedia(id: "91", kind: .video, url: URL(string: "https://v16.tiktokcdn.com/a.mp4")!)
+            ]),
+            TikTokPost(id: "10", text: "diaporama", publishedAt: nil, media: [
+                TikTokMedia(id: "101", kind: .image, url: URL(string: "https://p16.tiktokcdn.com/1.jpg")!),
+                TikTokMedia(id: "102", kind: .image, url: URL(string: "https://p16.tiktokcdn.com/2.jpg")!)
+            ])
+        ]
+
+        let apercu = FollowingPreviewPost.fromTikTok(posts)
+
+        XCTAssertEqual(apercu.map(\.id), ["9", "10"])
+        XCTAssertEqual(apercu[0].videoCount, 1)
+        XCTAssertEqual(apercu[0].imageCount, 0)
+        XCTAssertEqual(apercu[1].videoCount, 0)
+        XCTAssertEqual(apercu[1].imageCount, 2)
+    }
+}

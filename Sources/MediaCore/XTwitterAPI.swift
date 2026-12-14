@@ -1,7 +1,7 @@
 import Foundation
 
 public enum XTwitterError: LocalizedError {
-    case invalidUsername, loginRequired, unknownAccount, deniedAccess, unavailableAPI, invalidTimeline, invalidBookmarks, invalidSavedAccount, tooManyPages, invalidPageLimit, postUnsupported
+    case invalidUsername, loginRequired, unknownAccount, deniedAccess, unavailableAPI, invalidTimeline, invalidBookmarks, invalidSavedAccount, tooManyPages, invalidPageLimit, postUnsupported, verificationFailed
 
     public var errorDescription: String? {
         switch self {
@@ -27,6 +27,8 @@ public enum XTwitterError: LocalizedError {
             return L("Limite de pages invalide.", "Invalid page limit.")
         case .postUnsupported:
             return L("Les posts X isolés ne sont pas pris en charge. Colle l'adresse du compte : les médias de ses posts seront parcourus.", "Single X posts are not supported. Paste the account address instead: the media of its posts will be scanned.")
+        case .verificationFailed:
+            return L("X n'a pas renvoyé ce compte. Vérifie le pseudo ou réessaie plus tard.", "X did not return this account. Check the username or try again later.")
         }
     }
 }
