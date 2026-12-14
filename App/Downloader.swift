@@ -1063,6 +1063,75 @@ final class Downloader {
         }
     }
 
+    /// Vérifie qu'un compte existe avant de l'ajouter aux suivis et renvoie son
+    /// pseudo tel que la plateforme l'écrit.
+    ///
+    /// Sans session ouverte, la saisie n'est que validée localement : le retour
+    /// l'annonce (`verifie == false`) au lieu de laisser croire à une
+    /// vérification qui n'a pas eu lieu.
+    func resoudreCompteSuivi(_ saisie: String, plateforme: PlateformeSuivi) async throws -> SuiviResolution {
+        switch plateforme {
+        case .reddit:
+            // La liste Reddit vient de Reddit lui-même : un pseudo ajouté à la
+            // main n'a pas de page à interroger sans session, et le format suffit.
+            return SuiviResolution(pseudo: try MediaExtractor.username(saisie), verifie: false)
+
+        case .x:
+            let pseudo = try XTwitterAPI.username(saisie)
+            guard await XSession.shared.hasSession else {
+                return SuiviResolution(pseudo: pseudo, verifie: false)
+            }
+            let data = try await fetchX(XTwitterAPI.userByScreenName(username: pseudo))
+            let compte = try XTwitterAccount.parse(data)
+            await XSession.shared.recordAPIAcceptance(true)
+            if compte.isProtected { throw XTwitterError.unknownAccount }
+            return SuiviResolution(pseudo: compte.username ?? pseudo, verifie: true)
+
+        case .tiktok:
+            let pseudo = try TikTokAPI.username(saisie)
+            guard await TikTokSession.shared.hasSession else {
+                return SuiviResolution(pseudo: pseudo, verifie: false)
+            }
+            let profileURL = TikTokAPI.profileURL(username: pseudo)
+            let data = try await network.data(profileURL, headers: TikTokAPI.headers(referer: profileURL))
+            _ = try TikTokWeb.parseProfile(data)
+            await TikTokSession.shared.recordAPIAcceptance(true)
+            return SuiviResolution(pseudo: pseudo, verifie: true)
+        }
+    }
+
+    /// Première page des publications d'un compte X ou TikTok, lue pour
+    /// l'aperçu de l'écran Suivis : rien n'est écrit sur disque, aucune
+    /// collection n'est touchée.
+    func apercuFollowingPosts(pseudo: String, plateforme: PlateformeSuivi) async throws -> [FollowingPreviewPost] {
+        switch plateforme {
+        case .reddit:
+            // Reddit garde son écran d'aperçu (`previewPosts`) : ce chemin ne
+            // sert qu'aux comptes ajoutés à la main.
+            return []
+
+        case .x:
+            guard await XSession.shared.hasSession else { throw XTwitterError.loginRequired }
+            let username = try XTwitterAPI.username(pseudo)
+            let userID = try await fetchXUserID(username: username)
+            let data = try await fetchXMediaPage(userID: userID, cursor: nil)
+            return FollowingPreviewPost.fromX(try XTwitterMedia.parseMediaPage(data).posts)
+
+        case .tiktok:
+            guard await TikTokSession.shared.hasSession else { throw TikTokError.loginRequired }
+            let username = try TikTokAPI.username(pseudo)
+            let profileURL = TikTokAPI.profileURL(username: username)
+            let page = try await network.data(profileURL, headers: TikTokAPI.headers(referer: profileURL))
+            let profile = try TikTokWeb.parseProfile(page)
+            await TikTokSession.shared.recordAPIAcceptance(true)
+            if !profile.posts.isEmpty { return FollowingPreviewPost.fromTikTok(profile.posts) }
+            let desktopURL = TikTokAPI.desktopItemListURL(secUid: profile.secUid, cursor: 0)
+            let headers = TikTokAPI.headers(referer: profileURL, browserAgent: TikTokAPI.desktopUserAgent)
+            let first = try await network.data(desktopURL, headers: headers)
+            return FollowingPreviewPost.fromTikTok(try TikTokWeb.parseItemList(first).posts)
+        }
+    }
+
     /// Charge la page Sauvegardés du compte connecté et la liste de ses
     /// dossiers de favoris (`/api/user/collection_list`, signé par la page),
     /// pour le sélecteur avant téléchargement. Une page muette n'est pas une

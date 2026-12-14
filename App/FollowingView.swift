@@ -21,12 +21,14 @@ struct FollowingView: View {
     @State private var retryCount = 0
     @State private var kDriveIndex: [String: KDriveFolderItem]?
     @State private var kDriveLoading = false
-    @State private var ajoutManuelPresente = false
-    @State private var nouveauPseudoManuel = ""
-    @State private var erreurAjoutManuel: String?
+    @State private var ajoutPresente = false
     @State private var suiviManuelEnEdition: String?
     @State private var pseudoManuelEdite = ""
     @State private var erreurEditionManuelle: String?
+    @State private var recherche = ""
+    @State private var filtreSuivis: FollowingFilter = .all
+    @State private var selection = Set<String>()
+    @State private var editMode: EditMode = .inactive
     @AppStorage("following.downloadedUsernames") private var downloadedUsernamesData = Data()
     @AppStorage("following.x.downloadedUsernames") private var xDownloadedUsernamesData = Data()
     @AppStorage("following.tiktok.downloadedUsernames") private var tikTokDownloadedUsernamesData = Data()
@@ -66,31 +68,91 @@ struct FollowingView: View {
         } else {
             names.insert(key)
         }
-        guard let data = try? JSONEncoder().encode(names.sorted()) else { return }
+        enregistrerMarques(names, plateforme: plateforme)
+    }
+
+    /// La coche fait partie de l'état synchronisé : on pousse vers Cloudflare.
+    private func enregistrerMarques(_ noms: Set<String>, plateforme: PlateformeSuivi) {
+        guard let data = try? JSONEncoder().encode(noms.sorted()) else { return }
         switch plateforme {
-        case .reddit:
-            downloadedUsernamesData = data
-            SuiviStore.invaliderCache()
-            etats = SuiviStore.charger(plateforme: .reddit)
-        case .x:
-            xDownloadedUsernamesData = data
-            SuiviStore.invaliderCache()
-            xEtats = SuiviStore.charger(plateforme: .x)
-        case .tiktok:
-            tikTokDownloadedUsernamesData = data
-            SuiviStore.invaliderCache()
-            tikTokEtats = SuiviStore.charger(plateforme: .tiktok)
+        case .reddit: downloadedUsernamesData = data
+        case .x: xDownloadedUsernamesData = data
+        case .tiktok: tikTokDownloadedUsernamesData = data
         }
-        // La coche fait partie de l'état synchronisé : on pousse vers Cloudflare.
+        SuiviStore.invaliderCache()
         NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
+    }
+
+    private func etatsDe(_ plateforme: PlateformeSuivi) -> [String: CompteSuiviEtat] {
+        switch plateforme {
+        case .reddit: return etats
+        case .x: return xEtats
+        case .tiktok: return tikTokEtats
+        }
     }
 
     private var hasSyncKey: Bool {
         KeychainStore.get() != nil
     }
 
-    private var nomPlateformeManuelle: String {
-        plateforme == .tiktok ? "TikTok" : "X"
+    private var nomPlateforme: String {
+        switch plateforme {
+        case .reddit: return "Reddit"
+        case .x: return "X"
+        case .tiktok: return "TikTok"
+        }
+    }
+
+    private var nomsPlateforme: [String] {
+        switch plateforme {
+        case .reddit: return friends ?? []
+        case .x: return xFriends
+        case .tiktok: return tikTokFriends
+        }
+    }
+
+    /// Cible de collection kDrive : les comptes Reddit n'ont pas de préfixe,
+    /// ceux ajoutés à la main portent `tw/` ou `tt/`.
+    private func cibleCollection(_ nom: String, plateforme: PlateformeSuivi) -> String {
+        switch plateforme {
+        case .reddit: return nom
+        case .x: return "tw/\(nom)"
+        case .tiktok: return "tt/\(nom)"
+        }
+    }
+
+    /// Recherche, filtre puis tri : ce que la liste affiche, dans l'ordre actif.
+    private func nomsAffiches(_ noms: [String], plateforme: PlateformeSuivi) -> [String] {
+        let marques = downloadedUsernames(pour: plateforme)
+        let etatsPlateforme = etatsDe(plateforme)
+        let surKDrive: ((String) -> Bool)?
+        if kDriveConfigured {
+            surKDrive = { (nom: String) -> Bool in
+                kDriveFolder(pour: cibleCollection(nom, plateforme: plateforme)) != nil
+            }
+        } else {
+            surKDrive = nil
+        }
+        let retenus = FollowingQuery(text: recherche, filter: filtreSuivis).apply(
+            noms,
+            isMarked: { marques.contains($0.lowercased()) },
+            hasRun: { etatsPlateforme[$0.lowercased()]?.dernierTelechargement != nil },
+            isOnKDrive: surKDrive
+        )
+        return sortOrder.sorted(
+            retenus,
+            isOnKDrive: { kDriveFolder(pour: cibleCollection($0, plateforme: plateforme)) != nil },
+            lastDownload: { etatsPlateforme[$0.lowercased()]?.dernierTelechargement }
+        )
+    }
+
+    private var compteurListes: String? {
+        if plateforme == .reddit, friends == nil { return nil }
+        let total = nomsPlateforme.count
+        let affiches = nomsAffiches(nomsPlateforme, plateforme: plateforme).count
+        let base = total == 1 ? L("1 compte", "1 account") : L("\(total) comptes", "\(total) accounts")
+        guard affiches != total else { return base }
+        return L("\(affiches) affichés sur \(total)", "\(affiches) shown of \(total)")
     }
 
     var body: some View {
@@ -108,6 +170,25 @@ struct FollowingView: View {
                 .padding(.horizontal, DS.space(4))
                 .padding(.vertical, DS.space(2))
 
+                HStack(spacing: DS.space(2)) {
+                    if let compteur = compteurListes {
+                        Text(compteur)
+                            .font(.caption2)
+                            .foregroundStyle(DS.onSurfaceMuted)
+                    }
+                    Spacer(minLength: 0)
+                    if FollowingQuery(text: recherche, filter: filtreSuivis).isActive {
+                        Button(L("Effacer", "Clear")) {
+                            recherche = ""
+                            filtreSuivis = .all
+                        }
+                        .font(.caption2)
+                        .accessibilityLabel(L("Effacer la recherche et le filtre", "Clear search and filter"))
+                    }
+                }
+                .padding(.horizontal, DS.space(4))
+                .padding(.bottom, DS.space(1))
+
                 switch plateforme {
                 case .reddit:
                     redditContent
@@ -119,6 +200,16 @@ struct FollowingView: View {
             }
             .navigationTitle(L("Suivis", "Following"))
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $recherche, prompt: L("Rechercher un compte", "Search an account"))
+            .environment(\.editMode, $editMode)
+            .safeAreaInset(edge: .bottom) {
+                if editMode.isEditing { barreSelection }
+            }
+            .onChange(of: plateforme) { _, _ in
+                selection.removeAll()
+                editMode = .inactive
+                suiviManuelEnEdition = nil
+            }
             .toolbar {
                 if kDriveConfigured {
                     ToolbarItem(placement: .topBarLeading) {
@@ -157,46 +248,44 @@ struct FollowingView: View {
                                 Label(option.label, systemImage: option.systemImage).tag(option)
                             }
                         }
+                        Picker(
+                            L("Filtrer", "Filter"),
+                            selection: Binding(
+                                get: { filtreSuivis },
+                                set: { filtreSuivis = $0 }
+                            )
+                        ) {
+                            ForEach(FollowingFilter.allCases) { option in
+                                Label(option.label, systemImage: option.systemImage).tag(option)
+                            }
+                        }
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
                     }
-                    .accessibilityLabel(L("Ordre d'affichage", "Sort order"))
-                    .accessibilityValue(sortOrder.label)
+                    .accessibilityLabel(L("Ordre d'affichage et filtre", "Sort order and filter"))
+                    .accessibilityValue("\(sortOrder.label) · \(filtreSuivis.label)")
 
-                    if plateforme != .reddit {
-                        Button {
-                            nouveauPseudoManuel = ""
-                            ajoutManuelPresente = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel(L("Ajouter un compte \(nomPlateformeManuelle)", "Add \(nomPlateformeManuelle) account"))
+                    Button {
+                        editMode = editMode.isEditing ? .inactive : .active
+                        if !editMode.isEditing { selection.removeAll() }
+                    } label: {
+                        Image(systemName: editMode.isEditing ? "checkmark.circle.fill" : "checklist")
                     }
+                    .accessibilityLabel(L("Sélectionner des comptes", "Select accounts"))
+
+                    Button {
+                        ajoutPresente = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel(L("Ajouter un compte \(nomPlateforme)", "Add \(nomPlateforme) account"))
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Fermer", "Close")) { dismiss() }
                 }
             }
             .alert(
-                L("Ajouter un suivi \(nomPlateformeManuelle)", "Add \(nomPlateformeManuelle) follow"),
-                isPresented: $ajoutManuelPresente
-            ) {
-                TextField(
-                    plateforme == .tiktok
-                        ? L("@pseudo ou lien tiktok.com/@…", "@username or tiktok.com/@… link")
-                        : L("@pseudo ou lien x.com/…", "@username or x.com/… link"),
-                    text: $nouveauPseudoManuel
-                )
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                Button(L("Ajouter", "Add")) { ajouterSuiviManuel() }
-                Button(L("Annuler", "Cancel"), role: .cancel) { nouveauPseudoManuel = "" }
-            } message: {
-                Text(L("Ajoute un compte \(nomPlateformeManuelle) manuellement pour suivre son statut et le synchroniser.",
-                       "Add a \(nomPlateformeManuelle) account manually to track its status and sync it."))
-            }
-            .alert(
-                L("Modifier le suivi \(nomPlateformeManuelle)", "Edit \(nomPlateformeManuelle) follow"),
+                L("Modifier le suivi \(nomPlateforme)", "Edit \(nomPlateforme) follow"),
                 isPresented: Binding(
                     get: { suiviManuelEnEdition != nil },
                     set: { presentee in
@@ -221,14 +310,19 @@ struct FollowingView: View {
                     pseudoManuelEdite = ""
                 }
             } message: {
-                Text(L("Corrige le pseudo de ce compte \(nomPlateformeManuelle) suivi, son historique est conservé.",
-                       "Edit the username of this followed \(nomPlateformeManuelle) account; its history is kept."))
+                Text(L("Corrige le pseudo de ce compte \(nomPlateforme) suivi, son historique est conservé.",
+                       "Edit the username of this followed \(nomPlateforme) account; its history is kept."))
             }
         }
         .tint(DS.accentEmphasis)
-        .errorAlert(erreurAjoutManuel ?? erreurEditionManuelle ?? errorMessage) {
-            erreurAjoutManuel = nil
+        .errorAlert(erreurEditionManuelle ?? errorMessage) {
             erreurEditionManuelle = nil
+        }
+        .sheet(isPresented: $ajoutPresente) {
+            AjoutSuiviView(model: model, plateforme: plateforme) {
+                rechargerStockageLocal()
+                rechargerSuivisManuels(plateforme: plateforme)
+            }
         }
         .task {
             if kDriveConfigured, !model.running, kDriveIndex == nil {
@@ -265,8 +359,9 @@ struct FollowingView: View {
     @ViewBuilder
     private var redditContent: some View {
         let markedNames = downloadedUsernames(pour: .reddit)
+        let noms = nomsAffiches(friends ?? [], plateforme: .reddit)
         if let friends, !friends.isEmpty {
-            List {
+            List(selection: $selection) {
                 if !session.hasSession {
                     Section {
                         Label(
@@ -278,19 +373,21 @@ struct FollowingView: View {
                         .foregroundStyle(DS.onSurfaceMuted)
                     }
                 }
-                if sortOrder == .kDriveFirst {
-                    let groups = FollowingSortOrder.partition(friends) { kDriveFolder(pour: $0) != nil }
+                if noms.isEmpty {
+                    sectionAucunResultat
+                } else if sortOrder == .kDriveFirst {
+                    let groups = FollowingSortOrder.partition(noms) { kDriveFolder(pour: $0) != nil }
                     if !groups.onKDrive.isEmpty && !groups.others.isEmpty {
                         Section {
                             ForEach(groups.onKDrive, id: \.self) { name in
-                                redditRow(name: name, markedNames: markedNames)
+                                redditRow(name: name, markedNames: markedNames).tag(name)
                             }
                         } header: {
                             Text(L("Dans kDrive (\(groups.onKDrive.count))", "On kDrive (\(groups.onKDrive.count))"))
                         }
                         Section {
                             ForEach(groups.others, id: \.self) { name in
-                                redditRow(name: name, markedNames: markedNames)
+                                redditRow(name: name, markedNames: markedNames).tag(name)
                             }
                         } header: {
                             Text(L("Autres comptes (\(groups.others.count))", "Other accounts (\(groups.others.count))"))
@@ -298,15 +395,14 @@ struct FollowingView: View {
                     } else {
                         Section {
                             ForEach(groups.onKDrive + groups.others, id: \.self) { name in
-                                redditRow(name: name, markedNames: markedNames)
+                                redditRow(name: name, markedNames: markedNames).tag(name)
                             }
                         }
                     }
                 } else {
-                    let sorted = sortOrder.sorted(friends) { _ in false }
                     Section {
-                        ForEach(sorted, id: \.self) { name in
-                            redditRow(name: name, markedNames: markedNames)
+                        ForEach(noms, id: \.self) { name in
+                            redditRow(name: name, markedNames: markedNames).tag(name)
                         }
                     }
                 }
@@ -340,6 +436,8 @@ struct FollowingView: View {
                        "Sign in to Reddit in Settings or restore your followed accounts via Cloudflare sync."))
                     .font(.footnote).foregroundStyle(DS.onSurfaceMuted)
                     .multilineTextAlignment(.center)
+                Button(L("Ajouter un compte Reddit", "Add a Reddit account")) { ajoutPresente = true }
+                    .buttonStyle(DSPrimaryButtonStyle())
                 if hasSyncKey {
                     Button(L("Synchroniser depuis le serveur", "Sync from server")) {
                         retryCount += 1
@@ -356,6 +454,8 @@ struct FollowingView: View {
                        "No followed accounts (or the list is unavailable)."))
                     .font(.footnote).foregroundStyle(DS.onSurfaceMuted)
                     .multilineTextAlignment(.center)
+                Button(L("Ajouter un compte Reddit", "Add a Reddit account")) { ajoutPresente = true }
+                    .buttonStyle(DSPrimaryButtonStyle())
             }
             .padding(DS.space(6))
         }
@@ -365,10 +465,11 @@ struct FollowingView: View {
     private func manualPlatformContent(plateforme: PlateformeSuivi) -> some View {
         let markedNames = downloadedUsernames(pour: plateforme)
         let liste = plateforme == .tiktok ? tikTokFriends : xFriends
-        let etatsPlateforme = plateforme == .tiktok ? tikTokEtats : xEtats
+        let etatsPlateforme = etatsDe(plateforme)
         let nom = plateforme == .tiktok ? "TikTok" : "X"
         let marque: SourceMark = plateforme == .tiktok ? .tiktok : .x
         let prefixe = plateforme == .tiktok ? "tt" : "tw"
+        let noms = nomsAffiches(liste, plateforme: plateforme)
 
         if liste.isEmpty {
             VStack(spacing: 12) {
@@ -378,8 +479,7 @@ struct FollowingView: View {
                     .font(.footnote).foregroundStyle(DS.onSurfaceMuted)
                     .multilineTextAlignment(.center)
                 Button(L("Ajouter un compte \(nom)", "Add \(nom) account")) {
-                    nouveauPseudoManuel = ""
-                    ajoutManuelPresente = true
+                    ajoutPresente = true
                 }
                 .buttonStyle(DSPrimaryButtonStyle())
                 if hasSyncKey {
@@ -392,9 +492,11 @@ struct FollowingView: View {
             .padding(DS.space(6))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            List {
-                if sortOrder == .kDriveFirst {
-                    let groups = FollowingSortOrder.partition(liste) { kDriveFolder(pour: "\(prefixe)/\($0)") != nil }
+            List(selection: $selection) {
+                if noms.isEmpty {
+                    sectionAucunResultat
+                } else if sortOrder == .kDriveFirst {
+                    let groups = FollowingSortOrder.partition(noms) { kDriveFolder(pour: "\(prefixe)/\($0)") != nil }
                     if !groups.onKDrive.isEmpty && !groups.others.isEmpty {
                         Section {
                             ForEach(groups.onKDrive, id: \.self) { name in
@@ -406,6 +508,7 @@ struct FollowingView: View {
                                     markedNames: markedNames,
                                     etatsPlateforme: etatsPlateforme
                                 )
+                                .tag(name)
                             }
                         } header: {
                             Text(L("Dans kDrive (\(groups.onKDrive.count))", "On kDrive (\(groups.onKDrive.count))"))
@@ -420,6 +523,7 @@ struct FollowingView: View {
                                     markedNames: markedNames,
                                     etatsPlateforme: etatsPlateforme
                                 )
+                                .tag(name)
                             }
                         } header: {
                             Text(L("Autres comptes (\(groups.others.count))", "Other accounts (\(groups.others.count))"))
@@ -435,13 +539,13 @@ struct FollowingView: View {
                                     markedNames: markedNames,
                                     etatsPlateforme: etatsPlateforme
                                 )
+                                .tag(name)
                             }
                         }
                     }
                 } else {
-                    let sorted = sortOrder.sorted(liste) { _ in false }
                     Section {
-                        ForEach(sorted, id: \.self) { name in
+                        ForEach(noms, id: \.self) { name in
                             manualRow(
                                 name: name,
                                 plateforme: plateforme,
@@ -450,6 +554,7 @@ struct FollowingView: View {
                                 markedNames: markedNames,
                                 etatsPlateforme: etatsPlateforme
                             )
+                            .tag(name)
                         }
                     }
                 }
@@ -457,6 +562,73 @@ struct FollowingView: View {
             .listStyle(.insetGrouped)
             .refreshable { await rafraichir() }
         }
+    }
+
+    @ViewBuilder
+    private var sectionAucunResultat: some View {
+        Section {
+            Label(L("Aucun compte ne correspond à la recherche ni au filtre.",
+                    "No account matches the search or the filter."),
+                  systemImage: "magnifyingglass")
+                .font(.footnote)
+                .foregroundStyle(DS.onSurfaceMuted)
+        }
+    }
+
+    private var barreSelection: some View {
+        HStack(spacing: DS.space(3)) {
+            Button {
+                marquerSelection(true)
+            } label: {
+                Label(L("Marquer", "Mark"), systemImage: "checkmark.circle")
+            }
+            .disabled(selection.isEmpty)
+
+            Button {
+                marquerSelection(false)
+            } label: {
+                Label(L("Retirer", "Unmark"), systemImage: "circle")
+            }
+            .disabled(selection.isEmpty)
+
+            Button(role: .destructive) {
+                supprimerSelection()
+            } label: {
+                Label(L("Supprimer", "Delete"), systemImage: "trash")
+            }
+            .disabled(selection.isEmpty)
+
+            Spacer(minLength: 0)
+
+            Button(L("Terminé", "Done")) {
+                editMode = .inactive
+                selection.removeAll()
+            }
+        }
+        .font(.footnote)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, DS.space(4))
+        .padding(.vertical, DS.space(2))
+        .background(.bar)
+    }
+
+    /// Marque ou retire la coche des comptes sélectionnés sans les lancer.
+    private func marquerSelection(_ marque: Bool) {
+        let cles = selection.map { $0.lowercased() }
+        var noms = downloadedUsernames(pour: plateforme)
+        if marque { noms.formUnion(cles) } else { noms.subtract(cles) }
+        enregistrerMarques(noms, plateforme: plateforme)
+    }
+
+    private func supprimerSelection() {
+        let noms = selection
+        selection.removeAll()
+        for nom in noms {
+            SuiviStore.supprimerSuiviManuel(nom, plateforme: plateforme)
+        }
+        rechargerStockageLocal()
+        rechargerSuivisManuels(plateforme: plateforme)
+        friends = SuiviStore.pseudosConnus(plateforme: .reddit)
     }
 
     @ViewBuilder
@@ -478,12 +650,14 @@ struct FollowingView: View {
                     )
                 }
             }
-            rowActions(
-                username: name,
-                isDownloaded: isDownloaded,
-                plateforme: .reddit,
-                downloadTarget: name
-            )
+            if !editMode.isEditing {
+                rowActions(
+                    username: name,
+                    isDownloaded: isDownloaded,
+                    plateforme: .reddit,
+                    downloadTarget: name
+                )
+            }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if kDriveConfigured {
@@ -510,21 +684,34 @@ struct FollowingView: View {
         let isDownloaded = markedNames.contains(name.lowercased())
         let target = "\(prefixe)/\(name)"
         HStack(spacing: 10) {
-            SourceMarkView(mark: marque, tint: DS.accentEmphasis, size: 18)
-                .frame(width: 24, height: 24)
-            statusDetails(
-                displayName: "@\(name)",
-                etat: etatsPlateforme[name.lowercased()],
-                kDriveFolder: kDriveFolder(pour: target),
-                freshness: kDriveFreshness.status(for: target)
-            )
-            Spacer(minLength: 8)
-            rowActions(
-                username: name,
-                isDownloaded: isDownloaded,
-                plateforme: plateforme,
-                downloadTarget: target
-            )
+            NavigationLink {
+                FollowingPostsPreview(
+                    pseudo: name,
+                    plateforme: plateforme,
+                    model: model,
+                    onDownloadAll: onDownloadAll
+                )
+            } label: {
+                HStack(spacing: 10) {
+                    SourceMarkView(mark: marque, tint: DS.accentEmphasis, size: 18)
+                        .frame(width: 24, height: 24)
+                    statusDetails(
+                        displayName: "@\(name)",
+                        etat: etatsPlateforme[name.lowercased()],
+                        kDriveFolder: kDriveFolder(pour: target),
+                        freshness: kDriveFreshness.status(for: target)
+                    )
+                    Spacer(minLength: 8)
+                }
+            }
+            if !editMode.isEditing {
+                rowActions(
+                    username: name,
+                    isDownloaded: isDownloaded,
+                    plateforme: plateforme,
+                    downloadTarget: target
+                )
+            }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if kDriveConfigured {
@@ -673,17 +860,6 @@ struct FollowingView: View {
         }
     }
 
-    private func ajouterSuiviManuel() {
-        erreurAjoutManuel = nil
-        do {
-            _ = try SuiviStore.ajouterSuiviManuel(nouveauPseudoManuel, plateforme: plateforme)
-            rechargerSuivisManuels(plateforme: plateforme)
-            nouveauPseudoManuel = ""
-        } catch {
-            erreurAjoutManuel = error.localizedDescription
-        }
-    }
-
     private func enregistrerEditionManuelle() {
         guard let pseudoActuel = suiviManuelEnEdition else { return }
         erreurEditionManuelle = nil
@@ -708,12 +884,16 @@ struct FollowingView: View {
     }
 
     private func rechargerSuivisManuels(plateforme: PlateformeSuivi) {
-        if plateforme == .tiktok {
+        switch plateforme {
+        case .tiktok:
             tikTokFriends = SuiviStore.pseudosConnus(plateforme: .tiktok)
             tikTokEtats = SuiviStore.charger(plateforme: .tiktok)
-        } else {
+        case .x:
             xFriends = SuiviStore.pseudosConnus(plateforme: .x)
             xEtats = SuiviStore.charger(plateforme: .x)
+        case .reddit:
+            friends = SuiviStore.pseudosConnus(plateforme: .reddit)
+            etats = SuiviStore.charger(plateforme: .reddit)
         }
     }
 
@@ -724,8 +904,8 @@ struct FollowingView: View {
         do {
             let result = try await model.followedUsers()
             try Task.checkCancellation()
-            friends = result
-            SuiviStore.enregistrerListe(result, plateforme: .reddit)
+            SuiviStore.enregistrerListeDistante(result, plateforme: .reddit)
+            friends = SuiviStore.chargerListe(plateforme: .reddit)
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             errorMessage = error.localizedDescription
@@ -999,7 +1179,7 @@ private struct FollowingPreviewSelection: Identifiable {
     let id = UUID()
 }
 
-private struct FollowingMediaCard: View {
+struct FollowingMediaCard: View {
     let mediaList: [Media]
     let index: Int
     let gallery: Bool
@@ -1014,6 +1194,17 @@ private struct FollowingMediaCard: View {
     @State private var errorMessage: String?
     @State private var selection: FollowingPreviewSelection?
     @State private var temporaryURLs: [URL] = []
+
+    init(mediaList: [Media], index: Int, gallery: Bool, feedID: String,
+         galleryID: String?, thumbnail: URL?, model: Downloader) {
+        self.mediaList = mediaList
+        self.index = index
+        self.gallery = gallery
+        self.feedID = feedID
+        self.galleryID = galleryID
+        self.thumbnail = thumbnail
+        self.model = model
+    }
 
     private var item: Media? {
         mediaList.indices.contains(index) ? mediaList[index] : nil
