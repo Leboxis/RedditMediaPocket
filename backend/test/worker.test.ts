@@ -268,8 +268,9 @@ test("créer un élément sans nom répond 400, avec nom répond 201", async () 
 
 test("un identifiant non numérique répond 400", async () => {
   reinitialiserTentatives();
-  const reponse = await worker.fetch(avecCle("/api/items/abc"), environnement());
-  assert.equal(reponse.status, 400);
+  const env = environnement();
+  assert.equal((await worker.fetch(avecCle("/api/items/abc"), env)).status, 400);
+  assert.equal((await worker.fetch(avecCle("/api/items/123abc"), env)).status, 400);
 });
 
 test("les cookies écrits sont chiffrés au repos et relus en clair", async () => {

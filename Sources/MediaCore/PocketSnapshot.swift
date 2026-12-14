@@ -301,7 +301,7 @@ public enum SuiviStore {
         defaults.set(donnees, forKey: cleEtats(pour: plateforme))
         if defaults === UserDefaults.standard { viderCache() }
         if notifier {
-            let modifies = Set(precedents.keys).union(etats.keys).filter { precedents[$0] != etats[$0] }
+            let modifies = Set(precedents.keys).union(etats.keys).filter { precedents[$0]?.marque != etats[$0]?.marque }
             noterJournal(etatsMaj: Array(modifies), plateforme: plateforme, defaults: defaults)
             NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
         }
@@ -878,9 +878,17 @@ public struct PocketSnapshot: Codable, Sendable {
                         dernierUpload: [l.dernierUpload, d.dernierUpload].compactMap { $0 }.max()
                     )
                 case let (l?, nil):
-                    resultat[cle] = l
+                    let dateL = journalLocal.etatsMaj[cle] ?? .distantPast
+                    let dateD = journalDistant.etatsMaj[cle] ?? .distantPast
+                    var copie = l
+                    if dateD > dateL { copie.marque = false }
+                    resultat[cle] = copie
                 case let (nil, d?):
-                    resultat[cle] = d
+                    let dateL = journalLocal.etatsMaj[cle] ?? .distantPast
+                    let dateD = journalDistant.etatsMaj[cle] ?? .distantPast
+                    var copie = d
+                    if dateL > dateD { copie.marque = false }
+                    resultat[cle] = copie
                 case (nil, nil):
                     break
                 }

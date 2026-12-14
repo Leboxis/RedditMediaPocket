@@ -6,6 +6,7 @@ import MediaCore
 /// `SettingsRow`), ouvertes en feuille.
 struct ActivityView: View {
     var model: Downloader
+    var goToDownload: () -> Void = {}
     @State private var logs = LogCenter.shared
     @State private var journal = FailureJournal.shared
     @State private var kDriveFreshness = KDriveFreshnessCenter.shared
@@ -53,7 +54,13 @@ struct ActivityView: View {
                 }
             }
             .navigationTitle(L("Activité", "Activity"))
-            .sheet(isPresented: $kDriveStatusPresented) { KDriveCollectionsStatusView(model: model) }
+            .sheet(isPresented: $kDriveStatusPresented) {
+                KDriveCollectionsStatusView(model: model) { collection in
+                    kDriveStatusPresented = false
+                    goToDownload()
+                    model.download(user: collection.id)
+                }
+            }
             .sheet(isPresented: $logsPresented) { LogsView() }
             .sheet(isPresented: $failuresPresented) { FailureJournalView(model: model) }
         }

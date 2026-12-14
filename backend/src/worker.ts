@@ -204,8 +204,9 @@ function versItem(ligne: LigneItem) {
 
 /** Valide un identifiant numérique positif. */
 function identifiant(brut: string): number | null {
+  if (!/^\d+$/.test(brut)) return null;
   const valeur = Number.parseInt(brut, 10);
-  return Number.isInteger(valeur) && valeur > 0 ? valeur : null;
+  return Number.isSafeInteger(valeur) && valeur > 0 ? valeur : null;
 }
 
 /** Liste paginée, avec filtres optionnels « search » et « type ». */

@@ -40,6 +40,7 @@ final class KDriveFreshnessCenter {
     private(set) var checkedDates: [String: Date] = [:]
     /// Index des sous-dossiers présents dans le répertoire kDrive cible (clé = nom normalisé).
     private(set) var remoteFolders: [String: KDriveFolderItem] = [:]
+    private(set) var hasLoadedIndex = false
     /// Index et caches internes non observés : leurs lectures/écritures
     /// paresseuses ne doivent jamais déclencher d'invalidation SwiftUI pendant
     /// l'évaluation des vues ou le défilement.
@@ -47,13 +48,16 @@ final class KDriveFreshnessCenter {
     @ObservationIgnored private var canonicalKeysByLower: [String: String] = [:]
     @ObservationIgnored private var folderCache: [String: CachedFolder] = [:]
     @ObservationIgnored private var inferredRemoteCollections: [UserCollection] = []
+    @ObservationIgnored private var indexedTarget: String?
     private(set) var isCheckingAll = false
     private(set) var checkedCount = 0
     private(set) var totalToCheck = 0
     private(set) var lastGlobalError: String?
 
     @ObservationIgnored private var checkAllTask: Task<Void, Never>?
+    @ObservationIgnored private var checkAllGeneration = UUID()
     @ObservationIgnored private var singleTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var singleTaskTokens: [String: UUID] = [:]
 
     private init() {}
 
@@ -166,6 +170,42 @@ final class KDriveFreshnessCenter {
         return result
     }
 
+    private static func normalizedTarget(driveId: String, directoryId: String) -> String {
+        let cleanDrive = driveId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDir = directoryId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDir = trimmedDir.isEmpty ? "1" : trimmedDir
+        return "\(cleanDrive)::\(cleanDir)"
+    }
+
+    func matchesTarget(driveId: String, directoryId: String) -> Bool {
+        indexedTarget == Self.normalizedTarget(driveId: driveId, directoryId: directoryId)
+    }
+
+    func setGlobalError(_ message: String?) {
+        lastGlobalError = message
+    }
+
+    func reset() {
+        stopChecking()
+        statuses.removeAll()
+        checkedDates.removeAll()
+        statusIndex.removeAll()
+        canonicalKeysByLower.removeAll()
+        folderCache.removeAll()
+        inferredRemoteCollections.removeAll()
+        remoteFolders.removeAll()
+        hasLoadedIndex = false
+        indexedTarget = nil
+        lastGlobalError = nil
+    }
+
+    func registerRemoteFolder(_ folder: KDriveFolderItem) {
+        let key = FilenamePolicy.kDriveNormalizedName(folder.name)
+        var updated = remoteFolders
+        updated[key] = folder
+        applyDirectoryIndex(Array(updated.values))
+    }
+
     /// Indexe et pré-trie les sous-dossiers distants en une passe.
     func applyDirectoryIndex(_ existing: [KDriveFolderItem]) {
         var index: [String: KDriveFolderItem] = [:]
@@ -183,10 +223,23 @@ final class KDriveFreshnessCenter {
         folderCache.removeAll()
         inferredRemoteCollections = inferred
         remoteFolders = index
+        hasLoadedIndex = true
+        lastGlobalError = nil
     }
 
     /// Recharge l'index des sous-dossiers du dossier parent kDrive configuré.
     func refreshDirectoryIndex(token: String, driveId: String, directoryId: String) async throws {
+        let target = Self.normalizedTarget(driveId: driveId, directoryId: directoryId)
+        if let previous = indexedTarget, previous != target {
+            statuses.removeAll()
+            checkedDates.removeAll()
+            statusIndex.removeAll()
+            canonicalKeysByLower.removeAll()
+            folderCache.removeAll()
+            inferredRemoteCollections.removeAll()
+            remoteFolders.removeAll()
+            hasLoadedIndex = false
+        }
         let parentId = directoryId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "1"
             : directoryId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -195,6 +248,7 @@ final class KDriveFreshnessCenter {
             driveId: driveId,
             directoryId: parentId
         )
+        indexedTarget = target
         applyDirectoryIndex(existing)
     }
 
@@ -272,17 +326,24 @@ final class KDriveFreshnessCenter {
         directoryId: String
     ) {
         let canonical = collection.id
+        let taskToken = UUID()
         singleTasks[canonical]?.cancel()
+        singleTaskTokens[canonical] = taskToken
         singleTasks[canonical] = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.singleTasks.removeValue(forKey: canonical) }
+            defer {
+                if self.singleTaskTokens[canonical] == taskToken {
+                    self.singleTaskTokens.removeValue(forKey: canonical)
+                    self.singleTasks.removeValue(forKey: canonical)
+                }
+            }
             await self.check(
                 collection: collection,
                 model: model,
                 token: token,
                 driveId: driveId,
                 directoryId: directoryId,
-                refreshFoldersFirst: self.remoteFolders.isEmpty
+                refreshFoldersFirst: !self.hasLoadedIndex || !self.matchesTarget(driveId: driveId, directoryId: directoryId)
             )
         }
     }
@@ -296,6 +357,8 @@ final class KDriveFreshnessCenter {
         directoryId: String
     ) {
         stopChecking()
+        let generation = UUID()
+        checkAllGeneration = generation
         isCheckingAll = true
         lastGlobalError = nil
         checkedCount = 0
@@ -304,8 +367,10 @@ final class KDriveFreshnessCenter {
         checkAllTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isCheckingAll = false
-                self.checkAllTask = nil
+                if self.checkAllGeneration == generation {
+                    self.isCheckingAll = false
+                    self.checkAllTask = nil
+                }
             }
             do {
                 try await self.refreshDirectoryIndex(token: token, driveId: driveId, directoryId: directoryId)
@@ -333,18 +398,21 @@ final class KDriveFreshnessCenter {
                     directoryId: directoryId,
                     refreshFoldersFirst: false
                 )
+                if Task.isCancelled { break }
                 self.checkedCount += 1
             }
         }
     }
 
     func stopChecking() {
+        checkAllGeneration = UUID()
         checkAllTask?.cancel()
         checkAllTask = nil
         for (_, task) in singleTasks {
             task.cancel()
         }
         singleTasks.removeAll()
+        singleTaskTokens.removeAll()
         isCheckingAll = false
         for (key, value) in statuses where value.isChecking {
             setStatus(nil, forCanonical: key)
@@ -717,13 +785,23 @@ struct KDriveCollectionsStatusView: View {
                     Button(L("OK", "OK")) { dismiss() }
                 }
             }
-            .task {
-                if configured, center.remoteFolders.isEmpty {
-                    try? await center.refreshDirectoryIndex(
-                        token: token,
-                        driveId: driveId,
-                        directoryId: directoryId
-                    )
+            .onChange(of: filter) { _, _ in
+                let visible = Set(filteredCollections(from: center.allCheckableCollections(model: model)).map(\.id))
+                selectedIds.formIntersection(visible)
+            }
+            .task(id: "\(driveId)::\(directoryId)") {
+                guard configured else { return }
+                if !center.hasLoadedIndex || !center.matchesTarget(driveId: driveId, directoryId: directoryId) {
+                    do {
+                        try await center.refreshDirectoryIndex(
+                            token: token,
+                            driveId: driveId,
+                            directoryId: directoryId
+                        )
+                    } catch is CancellationError {
+                    } catch {
+                        center.setGlobalError(error.localizedDescription)
+                    }
                 }
             }
         }
@@ -971,6 +1049,11 @@ private struct KDriveStatusHeaderCard: View {
 
     private func calmTricolorGauge(up: Int, orange: Int, red: Int) -> some View {
         let total = up + orange + red
+        let segments: [(Int, Color)] = [
+            (up, DS.calmSage.opacity(0.8)),
+            (orange, DS.calmAmber),
+            (red, DS.calmRose)
+        ].filter { $0.0 > 0 }
         return GeometryReader { geo in
             let width = geo.size.width
             if total == 0 {
@@ -978,27 +1061,16 @@ private struct KDriveStatusHeaderCard: View {
                     .fill(DS.separator)
                     .frame(width: width, height: 3)
             } else {
-                HStack(spacing: 3) {
-                    if up > 0 {
+                let spacing: CGFloat = 3
+                let available = max(0, width - spacing * CGFloat(max(0, segments.count - 1)))
+                HStack(spacing: spacing) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                         Capsule()
-                            .fill(DS.calmSage.opacity(0.8))
-                            .frame(maxWidth: .infinity)
-                            .layoutPriority(Double(up))
-                    }
-                    if orange > 0 {
-                        Capsule()
-                            .fill(DS.calmAmber)
-                            .frame(maxWidth: .infinity)
-                            .layoutPriority(Double(orange))
-                    }
-                    if red > 0 {
-                        Capsule()
-                            .fill(DS.calmRose)
-                            .frame(maxWidth: .infinity)
-                            .layoutPriority(Double(red))
+                            .fill(segment.1)
+                            .frame(width: available * CGFloat(segment.0) / CGFloat(total), height: 3)
                     }
                 }
-                .frame(width: width, height: 3)
+                .frame(width: width, height: 3, alignment: .leading)
             }
         }
         .frame(height: 3)
@@ -1405,6 +1477,7 @@ final class KDriveBatchController {
                     driveId: driveId,
                     directoryId: parentDirectoryId
                 )
+                KDriveFreshnessCenter.shared.applyDirectoryIndex(existingSubdirectories)
             } catch {
                 self.isRunning = false
                 self.mode = .idle
@@ -1456,6 +1529,7 @@ final class KDriveBatchController {
 
                 self.progressLabel = L("Téléchargement : \(collection.displayName)",
                                        "Downloading: \(collection.displayName)")
+                model.errorMessage = nil
                 model.download(user: collection.id, skippingRemoteMedia: remoteIndex)
 
                 while model.running {
@@ -1476,6 +1550,15 @@ final class KDriveBatchController {
                     stoppedForStorage = true
                 }
 
+                let downloadError = model.errorMessage
+                if let downloadError {
+                    model.errorMessage = nil
+                    totalFailed += 1
+                    LogCenter.err(L("kDrive (lot) : téléchargement échoué pour \(collection.displayName) : \(downloadError)",
+                                    "kDrive (batch): download failed for \(collection.displayName): \(downloadError)"))
+                }
+                let allowMarkUpToDate = (downloadError == nil && !model.scanIncomplete && !model.storageLimitReached)
+
                 let outcome = await self.uploadAndCleanCollection(
                     collection,
                     model: model,
@@ -1483,7 +1566,8 @@ final class KDriveBatchController {
                     driveId: driveId,
                     parentDirectoryId: parentDirectoryId,
                     existingSubdirectories: &existingSubdirectories,
-                    preFetchedRemoteCount: preFetchedRemoteCount
+                    preFetchedRemoteCount: preFetchedRemoteCount,
+                    allowMarkUpToDate: allowMarkUpToDate
                 )
                 totalUploaded += outcome.uploaded
                 totalDeleted += outcome.deleted
@@ -1549,6 +1633,7 @@ final class KDriveBatchController {
                     driveId: driveId,
                     directoryId: parentDirectoryId
                 )
+                KDriveFreshnessCenter.shared.applyDirectoryIndex(existingSubdirectories)
             } catch {
                 self.isRunning = false
                 self.mode = .idle
@@ -1574,7 +1659,8 @@ final class KDriveBatchController {
                     token: token,
                     driveId: driveId,
                     parentDirectoryId: parentDirectoryId,
-                    existingSubdirectories: &existingSubdirectories
+                    existingSubdirectories: &existingSubdirectories,
+                    allowMarkUpToDate: true
                 )
                 totalUploaded += outcome.uploaded
                 totalDeleted += outcome.deleted
@@ -1627,7 +1713,8 @@ final class KDriveBatchController {
         driveId: String,
         parentDirectoryId: String,
         existingSubdirectories: inout [KDriveFolderItem],
-        preFetchedRemoteCount: Int? = nil
+        preFetchedRemoteCount: Int? = nil,
+        allowMarkUpToDate: Bool = true
     ) async -> (uploaded: Int, deleted: Int, failed: Int, cancelled: Bool) {
         let service = KDriveService.shared
         let uploader = KDriveContinuousUploadController.shared
@@ -1637,14 +1724,16 @@ final class KDriveBatchController {
 
         let localURLs = await model.localFileURLs(forFolderName: collection.folderName)
         if localURLs.isEmpty {
-            if model.collections.contains(where: { $0.id == collection.id }) {
-                model.deleteDownloads(for: collection.id)
-            }
-            if let preFetchedRemoteCount {
-                KDriveFreshnessCenter.shared.markUploaded(
-                    collectionLabel: collection.id,
-                    remoteFileCount: preFetchedRemoteCount
-                )
+            if allowMarkUpToDate {
+                if let localMatch = model.collections.first(where: { $0.id.caseInsensitiveCompare(collection.id) == .orderedSame }) {
+                    model.deleteDownloads(for: localMatch.id)
+                }
+                if let preFetchedRemoteCount {
+                    KDriveFreshnessCenter.shared.markUploaded(
+                        collectionLabel: collection.id,
+                        remoteFileCount: preFetchedRemoteCount
+                    )
+                }
             }
             return (0, 0, 0, false)
         }
@@ -1662,6 +1751,7 @@ final class KDriveBatchController {
                     folderName: targetFolderName
                 )
                 existingSubdirectories.append(created)
+                KDriveFreshnessCenter.shared.registerRemoteFolder(created)
                 folder = created
             }
 
@@ -1708,7 +1798,8 @@ final class KDriveBatchController {
                     collectionLabel: collection.kDriveLabel,
                     collectionID: collection.id,
                     skippedCount: duplicates.count,
-                    alreadyOnDriveURLs: duplicates
+                    alreadyOnDriveURLs: duplicates,
+                    remoteFileCount: remoteNames.count
                 )
                 uploader.start(lot: lot, token: token, driveId: driveId)
 
@@ -1729,13 +1820,13 @@ final class KDriveBatchController {
                 uploaded = uploader.successCount
                 failed = uploader.failedCount
                 confirmedOnDrive.append(contentsOf: uploader.uploadedFileURLs)
-                if failed == 0 {
+                if failed == 0, allowMarkUpToDate {
                     KDriveFreshnessCenter.shared.markUploaded(
                         collectionLabel: collection.id,
                         remoteFileCount: remoteNames.count + uploaded
                     )
                 }
-            } else if !duplicates.isEmpty {
+            } else if !duplicates.isEmpty, allowMarkUpToDate {
                 KDriveFreshnessCenter.shared.markUploaded(
                     collectionLabel: collection.id,
                     remoteFileCount: remoteNames.count
@@ -1745,8 +1836,8 @@ final class KDriveBatchController {
             if failed == 0 {
                 self.progressLabel = L("Suppression : \(collection.displayName)",
                                        "Deleting: \(collection.displayName)")
-                if model.collections.contains(where: { $0.id == collection.id }) {
-                    model.deleteDownloads(for: collection.id)
+                if let localMatch = model.collections.first(where: { $0.id.caseInsensitiveCompare(collection.id) == .orderedSame }) {
+                    model.deleteDownloads(for: localMatch.id)
                 } else {
                     let urlsToDelete = confirmedOnDrive
                     await Task.detached(priority: .userInitiated) {

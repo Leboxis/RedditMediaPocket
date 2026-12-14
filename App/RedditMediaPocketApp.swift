@@ -39,7 +39,7 @@ struct ContentView: View {
             LibraryView(model: model, goToDownload: { tab = 0 })
                 .tabItem { Label(L("Bibliothèque", "Library"), systemImage: "square.grid.3x3") }
                 .tag(1)
-            ActivityView(model: model)
+            ActivityView(model: model, goToDownload: { tab = 0 })
                 .tabItem { Label(L("Activité", "Activity"), systemImage: "bolt.horizontal") }
                 .tag(2)
             SettingsTabView(model: model)

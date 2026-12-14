@@ -938,6 +938,7 @@ struct KDriveSettingsDetailView: View {
                 directoryName = ""
                 connectionStatus = nil
                 connectionError = nil
+                KDriveFreshnessCenter.shared.reset()
             }
             Button(L("Annuler", "Cancel"), role: .cancel) { }
         } message: {

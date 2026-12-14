@@ -19,7 +19,6 @@ struct FollowingView: View {
     @State private var errorMessage: String?
     @State private var loading = false
     @State private var retryCount = 0
-    @State private var kDriveIndex: [String: KDriveFolderItem]?
     @State private var kDriveLoading = false
     @State private var ajoutPresente = false
     @State private var suiviManuelEnEdition: String?
@@ -120,7 +119,7 @@ struct FollowingView: View {
         let marques = downloadedUsernames(pour: plateforme)
         let etatsPlateforme = etatsDe(plateforme)
         let surKDrive: ((String) -> Bool)?
-        if kDriveConfigured, kDriveIndex != nil {
+        if kDriveConfigured, kDriveFreshness.hasLoadedIndex {
             surKDrive = { (nom: String) -> Bool in
                 kDriveFolder(pour: cibleCollection(nom, plateforme: plateforme)) != nil
             }
@@ -272,6 +271,7 @@ struct FollowingView: View {
                     } label: {
                         Image(systemName: editMode.isEditing ? "checkmark.circle.fill" : "checklist")
                     }
+                    .disabled(nomsPlateforme.isEmpty && !editMode.isEditing)
                     .accessibilityLabel(L("Sélectionner des comptes", "Select accounts"))
 
                     Button {
@@ -319,6 +319,8 @@ struct FollowingView: View {
         .errorAlert(erreurEditionManuelle ?? (plateforme == .reddit ? errorMessage : nil)) {
             if erreurEditionManuelle != nil {
                 erreurEditionManuelle = nil
+            } else if let friends, !friends.isEmpty {
+                errorMessage = nil
             }
         }
         .sheet(isPresented: $ajoutPresente) {
@@ -328,7 +330,7 @@ struct FollowingView: View {
             }
         }
         .task {
-            if kDriveConfigured, !model.running, kDriveIndex == nil {
+            if kDriveConfigured, !model.running, !kDriveFreshness.hasLoadedIndex {
                 await checkKDrive()
             }
         }
@@ -353,9 +355,11 @@ struct FollowingView: View {
             tikTokEtats = SuiviStore.charger(plateforme: .tiktok)
             xFriends = SuiviStore.pseudosConnus(plateforme: .x)
             tikTokFriends = SuiviStore.pseudosConnus(plateforme: .tiktok)
-            if !session.hasSession || (friends ?? []).isEmpty {
-                friends = SuiviStore.pseudosConnus(plateforme: .reddit)
+            let connusReddit = SuiviStore.pseudosConnus(plateforme: .reddit)
+            if !(friends == nil && session.hasSession && connusReddit.isEmpty) {
+                friends = connusReddit
             }
+            selection.formIntersection(Set(nomsAffiches(nomsPlateforme, plateforme: plateforme)))
         }
         .onReceive(NotificationCenter.default.publisher(for: .pocketDonneesDidChange)) { _ in
             // Un téléchargement ou un upload kDrive vient de mettre à jour les dates.
@@ -673,7 +677,7 @@ struct FollowingView: View {
                     username: name,
                     isDownloaded: isDownloaded,
                     plateforme: .reddit,
-                    downloadTarget: name
+                    downloadTarget: redditTarget
                 )
             }
         }
@@ -805,7 +809,7 @@ struct FollowingView: View {
                 }
                 .font(.caption2)
                 .foregroundStyle(DS.onSurfaceMuted)
-            } else if kDriveConfigured, kDriveIndex != nil {
+            } else if kDriveConfigured, kDriveFreshness.hasLoadedIndex {
                 HStack(spacing: 5) {
                     Circle()
                         .fill(DS.calmRose)
@@ -976,16 +980,7 @@ struct FollowingView: View {
     }
 
     private func kDriveFolder(pour target: String) -> KDriveFolderItem? {
-        guard let kDriveIndex else {
-            return kDriveFreshness.remoteFolder(for: target)
-        }
-        for candidate in KDriveFreshness.candidateFolderNames(for: target) {
-            let key = FilenamePolicy.kDriveNormalizedName(candidate)
-            if let folder = kDriveIndex[key] {
-                return folder
-            }
-        }
-        return nil
+        kDriveFreshness.remoteFolder(for: target)
     }
 
     private func collectionPourSuivi(_ pseudo: String, plateforme: PlateformeSuivi) -> UserCollection {
@@ -1037,18 +1032,11 @@ struct FollowingView: View {
         kDriveLoading = true
         defer { kDriveLoading = false }
         do {
-            let existing = try await KDriveService.shared.fetchSubdirectories(
+            try await kDriveFreshness.refreshDirectoryIndex(
                 token: kDriveToken,
                 driveId: kDriveId,
                 directoryId: kDriveDirectoryId
             )
-            try Task.checkCancellation()
-            var index: [String: KDriveFolderItem] = [:]
-            for item in existing {
-                let key = FilenamePolicy.kDriveNormalizedName(item.name)
-                if index[key] == nil { index[key] = item }
-            }
-            kDriveIndex = index
         } catch {
             // Vérification silencieuse : les erreurs kDrive sont déjà journalisées par KDriveService.
         }
@@ -1112,7 +1100,7 @@ struct FollowingUserPosts: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button {
-                    onDownloadAll(username)
+                    onDownloadAll("u/\(username)")
                 } label: {
                     Image(systemName: "arrow.down.circle.fill").font(.title3)
                 }
@@ -1138,7 +1126,7 @@ struct FollowingUserPosts: View {
                                        thumbnail: thumbnail, model: model)
                 }
             } else {
-                ForEach(Array(media.enumerated()), id: \.element) { index, _ in
+                ForEach(Array(media.enumerated()), id: \.offset) { index, _ in
                     FollowingMediaCard(mediaList: media, index: index, gallery: false,
                                        feedID: post.id, galleryID: nil,
                                        thumbnail: thumbnail, model: model)

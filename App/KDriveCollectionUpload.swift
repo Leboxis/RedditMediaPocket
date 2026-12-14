@@ -184,10 +184,18 @@ private struct KDriveCollectionUploadFlow: View {
                     directoryId: parentId
                 )
 
+                let candidateNames = KDriveFreshness.candidateFolderNames(for: collectionID ?? collectionLabel)
+                let matchIn: ([KDriveFolderItem]) -> KDriveFolderItem? = { folders in
+                    for candidate in candidateNames {
+                        if let match = folders.first(where: { FilenamePolicy.kDriveNameMatch($0.name, candidate) }) {
+                            return match
+                        }
+                    }
+                    return nil
+                }
+
                 let folder: KDriveFolderItem
-                if let match = existing.first(where: {
-                    $0.name.compare(targetFolderName, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-                }) {
+                if let match = matchIn(existing) {
                     folder = match
                 } else {
                     do {
@@ -197,6 +205,7 @@ private struct KDriveCollectionUploadFlow: View {
                             parentDirectoryId: parentId,
                             folderName: targetFolderName
                         )
+                        KDriveFreshnessCenter.shared.registerRemoteFolder(folder)
                     } catch {
                         if error is CancellationError { throw error }
                         // Si deux créations se croisent, on relit les dossiers et on
@@ -206,10 +215,9 @@ private struct KDriveCollectionUploadFlow: View {
                             driveId: driveId,
                             directoryId: parentId
                         )
-                        if let match = refreshed.first(where: {
-                            $0.name.compare(targetFolderName, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-                        }) {
+                        if let match = matchIn(refreshed) {
                             folder = match
+                            KDriveFreshnessCenter.shared.registerRemoteFolder(match)
                         } else {
                             throw error
                         }
@@ -261,7 +269,8 @@ private struct KDriveCollectionUploadFlow: View {
                     collectionLabel: collectionLabel,
                     collectionID: collectionID,
                     skippedCount: skippedCount,
-                    alreadyOnDriveURLs: matchedDuplicates
+                    alreadyOnDriveURLs: matchedDuplicates,
+                    remoteFileCount: remoteNames.count
                 )
                 isPreparing = false
             } catch is CancellationError {
@@ -359,6 +368,7 @@ struct KDriveUploadLot {
     let collectionID: String?
     let skippedCount: Int
     let alreadyOnDriveURLs: [URL]
+    let remoteFileCount: Int
 }
 
 @MainActor
@@ -541,7 +551,7 @@ final class KDriveContinuousUploadController {
                     }
                     KDriveFreshnessCenter.shared.markUploaded(
                         collectionLabel: libelleCollection,
-                        remoteFileCount: lot.skippedCount + success
+                        remoteFileCount: lot.remoteFileCount + success
                     )
                 }
                 progress = files.isEmpty ? 0 : 1

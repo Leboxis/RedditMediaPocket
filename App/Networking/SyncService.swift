@@ -17,6 +17,8 @@ final class SyncService {
     private var observateurs: [NSObjectProtocol] = []
     private var demarre = false
     private var restaurationRecente = false
+    private var syncEnCours = false
+    private var syncEnAttente = false
 
     init(client: ItemsAPIClientProtocol = ItemsAPIClient()) {
         self.client = client
@@ -53,6 +55,18 @@ final class SyncService {
 
     /// Envoie l'état fusionné au serveur (création au premier lancement, fusion + mise à jour ensuite).
     func synchroniser() async {
+        if syncEnCours {
+            syncEnAttente = true
+            return
+        }
+        syncEnCours = true
+        defer {
+            syncEnCours = false
+            if syncEnAttente {
+                syncEnAttente = false
+                Task { @MainActor in await self.synchroniser() }
+            }
+        }
         do {
             let page = try await client.list(type: TypeItem.suivi.rawValue, search: "suivis", page: 1, limit: 20)
             let existant = page.items.first(where: { $0.name == "suivis" })

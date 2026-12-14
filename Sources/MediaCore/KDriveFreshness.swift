@@ -111,7 +111,7 @@ public enum KDriveSourceItem: Hashable, Sendable {
 /// permettant de vérifier en O(1) si les médias récents d'une source y figurent.
 public struct KDriveRemoteIndex: Sendable, Equatable {
     private static let mediaExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "m4v"
+        "jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "m4v", "webm"
     ]
 
     public let totalFiles: Int

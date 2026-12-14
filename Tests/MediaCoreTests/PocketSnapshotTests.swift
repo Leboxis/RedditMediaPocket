@@ -401,4 +401,24 @@ final class PocketSnapshotTests: XCTestCase {
         let fusion2 = localBReajout.fusionner(avec: distantA)
         XCTAssertEqual(fusion2.suivisX, ["Bob_X", "Carol_X", "Alice_X"])
     }
+
+    @MainActor
+    func testFusionRespecteDecochageRecemmentHorodateMemeSansEntreeLocale() {
+        let t1 = Date(timeIntervalSince1970: 1_760_200_000)
+        let t2 = Date(timeIntervalSince1970: 1_760_200_100)
+
+        let distant = PocketSnapshot(
+            suivisX: ["Alice_X"],
+            comptesX: ["alice_x": CompteSuiviEtat(marque: true)],
+            journalX: SuiviJournalSync(etatsMaj: ["alice_x": t1])
+        )
+        let local = PocketSnapshot(
+            suivisX: ["Alice_X"],
+            comptesX: [:],
+            journalX: SuiviJournalSync(etatsMaj: ["alice_x": t2])
+        )
+
+        let fusion = local.fusionner(avec: distant)
+        XCTAssertEqual(fusion.comptesX["alice_x"]?.marque, false)
+    }
 }

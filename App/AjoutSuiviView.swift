@@ -66,7 +66,7 @@ struct AjoutSuiviView: View {
 
                 if !bilan.ajoutes.isEmpty {
                     Section(L("Ajoutés", "Added")) {
-                        ForEach(bilan.ajoutes, id: \.self) { pseudo in
+                        ForEach(Array(bilan.ajoutes.enumerated()), id: \.offset) { _, pseudo in
                             Label(pseudo, systemImage: "checkmark.circle.fill")
                         }
                     }
@@ -74,7 +74,7 @@ struct AjoutSuiviView: View {
 
                 if !bilan.dejaSuivis.isEmpty {
                     Section(L("Déjà suivis", "Already followed")) {
-                        ForEach(bilan.dejaSuivis, id: \.self) { pseudo in
+                        ForEach(Array(bilan.dejaSuivis.enumerated()), id: \.offset) { _, pseudo in
                             Label(pseudo, systemImage: "equal.circle")
                         }
                     }
@@ -82,7 +82,7 @@ struct AjoutSuiviView: View {
 
                 if !bilan.refuses.isEmpty {
                     Section {
-                        ForEach(bilan.refuses, id: \.self) { refus in
+                        ForEach(Array(bilan.refuses.enumerated()), id: \.offset) { _, refus in
                             Text(refus)
                                 .font(.footnote)
                         }
