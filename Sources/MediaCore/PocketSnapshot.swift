@@ -56,6 +56,68 @@ public struct SuiviResolution: Sendable, Equatable {
     }
 }
 
+/// Horodatages de synchronisation par pseudo (en minuscules) pour fusionner
+/// deux appareils sans qu'une suppression ne ressuscite au prochain envoi.
+public struct SuiviJournalSync: Codable, Sendable, Equatable {
+    /// Dernière date d'ajout / présence confirmée de chaque pseudo.
+    public var ajouts: [String: Date]
+    /// Dernière date de suppression volontaire (pierre tombale) de chaque pseudo.
+    public var suppressions: [String: Date]
+    /// Dernière modification de l'état (coche / dates) de chaque pseudo.
+    public var etatsMaj: [String: Date]
+
+    public init(
+        ajouts: [String: Date] = [:],
+        suppressions: [String: Date] = [:],
+        etatsMaj: [String: Date] = [:]
+    ) {
+        self.ajouts = ajouts
+        self.suppressions = suppressions
+        self.etatsMaj = etatsMaj
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ajouts, suppressions, etatsMaj
+    }
+
+    public init(from decoder: Decoder) throws {
+        let conteneur = try decoder.container(keyedBy: CodingKeys.self)
+        ajouts = try conteneur.decodeIfPresent([String: Date].self, forKey: .ajouts) ?? [:]
+        suppressions = try conteneur.decodeIfPresent([String: Date].self, forKey: .suppressions) ?? [:]
+        etatsMaj = try conteneur.decodeIfPresent([String: Date].self, forKey: .etatsMaj) ?? [:]
+    }
+
+    public var isEmpty: Bool {
+        ajouts.isEmpty && suppressions.isEmpty && etatsMaj.isEmpty
+    }
+
+    public func fusionner(avec autre: SuiviJournalSync) -> SuiviJournalSync {
+        func maxMerge(_ a: [String: Date], _ b: [String: Date]) -> [String: Date] {
+            var resultat = a
+            for (cle, date) in b {
+                if let existant = resultat[cle] {
+                    if date > existant { resultat[cle] = date }
+                } else {
+                    resultat[cle] = date
+                }
+            }
+            return resultat
+        }
+        return SuiviJournalSync(
+            ajouts: maxMerge(ajouts, autre.ajouts),
+            suppressions: maxMerge(suppressions, autre.suppressions),
+            etatsMaj: maxMerge(etatsMaj, autre.etatsMaj)
+        )
+    }
+
+    public func estSupprime(_ pseudo: String) -> Bool {
+        let cle = pseudo.lowercased()
+        guard let suppression = suppressions[cle] else { return false }
+        let ajout = ajouts[cle] ?? .distantPast
+        return suppression >= ajout
+    }
+}
+
 /// Plateforme d'un compte suivi dans l'écran Suivis et la synchro Cloudflare.
 public enum PlateformeSuivi: String, CaseIterable, Identifiable, Sendable {
     case reddit
@@ -70,19 +132,26 @@ public enum SuiviStore {
     public static let cle = "following.etats"
     public static let cleListe = "following.liste"
     public static let cleMarques = "following.downloadedUsernames"
+    public static let cleJournal = "following.journal"
 
     public static let cleEtatsX = "following.x.etats"
     public static let cleListeX = "following.x.liste"
     public static let cleMarquesX = "following.x.downloadedUsernames"
+    public static let cleJournalX = "following.x.journal"
 
     public static let cleEtatsTikTok = "following.tiktok.etats"
     public static let cleListeTikTok = "following.tiktok.liste"
     public static let cleMarquesTikTok = "following.tiktok.downloadedUsernames"
+    public static let cleJournalTikTok = "following.tiktok.journal"
 
     /// Comptes Reddit ajoutés à la main. La liste Reddit est servie par Reddit
     /// lui-même : sans cette provenance, un rechargement effacerait un compte
     /// suivi hors de la liste d'amis.
     public static let cleManuelsReddit = "following.reddit.manuels"
+
+    /// Comptes Reddit supprimés localement par l'utilisateur afin qu'un
+    /// rafraîchissement de `/prefs/friends/` ne les réintroduise pas.
+    public static let cleMasquesReddit = "following.reddit.masques"
 
     private static func cleEtats(pour plateforme: PlateformeSuivi) -> String {
         switch plateforme {
@@ -105,6 +174,14 @@ public enum SuiviStore {
         case .reddit: return cleMarques
         case .x: return cleMarquesX
         case .tiktok: return cleMarquesTikTok
+        }
+    }
+
+    private static func cleJournal(pour plateforme: PlateformeSuivi) -> String {
+        switch plateforme {
+        case .reddit: return cleJournal
+        case .x: return cleJournalX
+        case .tiktok: return cleJournalTikTok
         }
     }
 
@@ -177,11 +254,55 @@ public enum SuiviStore {
         return etats
     }
 
+    public static func chargerJournal(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> SuiviJournalSync {
+        guard let donnees = defaults.data(forKey: cleJournal(pour: plateforme)),
+              let journal = try? JSONDecoder().decode(SuiviJournalSync.self, from: donnees) else {
+            return SuiviJournalSync()
+        }
+        return journal
+    }
+
+    public static func enregistrerJournal(_ journal: SuiviJournalSync, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) {
+        guard let donnees = try? JSONEncoder().encode(journal) else { return }
+        defaults.set(donnees, forKey: cleJournal(pour: plateforme))
+    }
+
+    private static func noterJournal(
+        ajouts: [String] = [],
+        suppressions: [String] = [],
+        etatsMaj: [String] = [],
+        plateforme: PlateformeSuivi,
+        defaults: UserDefaults,
+        date: Date = Date()
+    ) {
+        guard !ajouts.isEmpty || !suppressions.isEmpty || !etatsMaj.isEmpty else { return }
+        var journal = chargerJournal(plateforme: plateforme, defaults: defaults)
+        for pseudo in ajouts {
+            let cle = pseudo.lowercased()
+            guard !cle.isEmpty else { continue }
+            journal.ajouts[cle] = date
+        }
+        for pseudo in suppressions {
+            let cle = pseudo.lowercased()
+            guard !cle.isEmpty else { continue }
+            journal.suppressions[cle] = date
+        }
+        for pseudo in etatsMaj {
+            let cle = pseudo.lowercased()
+            guard !cle.isEmpty else { continue }
+            journal.etatsMaj[cle] = date
+        }
+        enregistrerJournal(journal, plateforme: plateforme, defaults: defaults)
+    }
+
     public static func enregistrer(_ etats: [String: CompteSuiviEtat], plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
+        let precedents = charger(plateforme: plateforme, defaults: defaults)
         guard let donnees = try? JSONEncoder().encode(etats) else { return }
         defaults.set(donnees, forKey: cleEtats(pour: plateforme))
         if defaults === UserDefaults.standard { viderCache() }
         if notifier {
+            let modifies = Set(precedents.keys).union(etats.keys).filter { precedents[$0] != etats[$0] }
+            noterJournal(etatsMaj: Array(modifies), plateforme: plateforme, defaults: defaults)
             NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
         }
     }
@@ -233,7 +354,8 @@ public enum SuiviStore {
     /// Enregistre la liste complète des comptes suivis et déclenche la synchro si elle change.
     public static func enregistrerListe(_ pseudos: [String], plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
         let propre = normaliserListe(pseudos)
-        guard propre != chargerListe(plateforme: plateforme, defaults: defaults) else { return }
+        let dejaEnregistre = defaults.object(forKey: cleListe(pour: plateforme)) != nil
+        guard !dejaEnregistre || propre != chargerListe(plateforme: plateforme, defaults: defaults) else { return }
         guard let donnees = try? JSONEncoder().encode(propre) else { return }
         defaults.set(donnees, forKey: cleListe(pour: plateforme))
         if defaults === UserDefaults.standard { viderCache() }
@@ -251,9 +373,29 @@ public enum SuiviStore {
 
     public static func enregistrerSuivisRedditManuels(_ pseudos: [String], defaults: UserDefaults = .standard, notifier: Bool = true) {
         let propre = normaliserListe(pseudos)
-        guard propre != chargerSuivisRedditManuels(defaults: defaults) else { return }
+        let dejaEnregistre = defaults.object(forKey: cleManuelsReddit) != nil
+        guard !dejaEnregistre || propre != chargerSuivisRedditManuels(defaults: defaults) else { return }
         guard let donnees = try? JSONEncoder().encode(propre) else { return }
         defaults.set(donnees, forKey: cleManuelsReddit)
+        if notifier {
+            NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
+        }
+    }
+
+    /// Liste des comptes Reddit supprimés localement pour qu'un rafraîchissement
+    /// de la liste d'amis ne les fasse pas réapparaître.
+    public static func chargerSuivisRedditMasques(defaults: UserDefaults = .standard) -> [String] {
+        guard let donnees = defaults.data(forKey: cleMasquesReddit),
+              let pseudos = try? JSONDecoder().decode([String].self, from: donnees) else { return [] }
+        return normaliserListe(pseudos)
+    }
+
+    public static func enregistrerSuivisRedditMasques(_ pseudos: [String], defaults: UserDefaults = .standard, notifier: Bool = true) {
+        let propre = normaliserListe(pseudos)
+        let dejaEnregistre = defaults.object(forKey: cleMasquesReddit) != nil
+        guard !dejaEnregistre || propre != chargerSuivisRedditMasques(defaults: defaults) else { return }
+        guard let donnees = try? JSONEncoder().encode(propre) else { return }
+        defaults.set(donnees, forKey: cleMasquesReddit)
         if notifier {
             NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
         }
@@ -271,8 +413,8 @@ public enum SuiviStore {
     }
 
     /// Enregistre la liste telle que la plateforme la sert. Pour Reddit, les
-    /// comptes ajoutés à la main sont conservés : ils ne figurent pas dans la
-    /// liste d'amis et un rechargement les effacerait.
+    /// comptes ajoutés à la main sont conservés et ceux supprimés localement
+    /// restent masqués même s'ils figurent toujours dans `/prefs/friends/`.
     public static func enregistrerListeDistante(
         _ pseudos: [String],
         plateforme: PlateformeSuivi = .reddit,
@@ -282,8 +424,10 @@ public enum SuiviStore {
         let distants = normaliserListe(pseudos)
         switch plateforme {
         case .reddit:
+            let masques = Set(chargerSuivisRedditMasques(defaults: defaults).map { $0.lowercased() })
+            let visibles = distants.filter { !masques.contains($0.lowercased()) }
             enregistrerListe(
-                fusionnerListes(distants, manuels: chargerSuivisRedditManuels(defaults: defaults)),
+                fusionnerListes(visibles, manuels: chargerSuivisRedditManuels(defaults: defaults)),
                 plateforme: .reddit,
                 defaults: defaults,
                 notifier: notifier
@@ -349,8 +493,13 @@ public enum SuiviStore {
             resultat.ajoutes.append(pseudo)
         }
         guard !resultat.ajoutes.isEmpty else { return resultat }
+        noterJournal(ajouts: resultat.ajoutes, plateforme: plateforme, defaults: defaults)
         enregistrerListe(liste, plateforme: plateforme, defaults: defaults, notifier: notifier)
         if plateforme == .reddit {
+            let clesAjoutees = Set(resultat.ajoutes.map { $0.lowercased() })
+            let masquesRestants = chargerSuivisRedditMasques(defaults: defaults)
+                .filter { !clesAjoutees.contains($0.lowercased()) }
+            enregistrerSuivisRedditMasques(masquesRestants, defaults: defaults, notifier: false)
             enregistrerSuivisRedditManuels(
                 chargerSuivisRedditManuels(defaults: defaults) + resultat.ajoutes,
                 defaults: defaults,
@@ -378,21 +527,32 @@ public enum SuiviStore {
         supprimerSuiviManuel(pseudo, plateforme: .tiktok, defaults: defaults, notifier: notifier)
     }
 
-    /// Retire un pseudo d'une liste manuelle (X ou TikTok).
+    /// Retire un pseudo d'une liste de suivis et enregistre la pierre tombale de synchro.
     public static func supprimerSuiviManuel(_ pseudo: String, plateforme: PlateformeSuivi, defaults: UserDefaults = .standard, notifier: Bool = true) {
         let liste = chargerListe(plateforme: plateforme, defaults: defaults)
             .filter { $0.caseInsensitiveCompare(pseudo) != .orderedSame }
+        noterJournal(suppressions: [pseudo], plateforme: plateforme, defaults: defaults)
         enregistrerListe(liste, plateforme: plateforme, defaults: defaults, notifier: notifier)
         guard plateforme == .reddit else { return }
-        enregistrerSuivisRedditManuels(
-            chargerSuivisRedditManuels(defaults: defaults)
-                .filter { $0.caseInsensitiveCompare(pseudo) != .orderedSame },
+        let manuels = chargerSuivisRedditManuels(defaults: defaults)
+        let etaitManuel = manuels.contains { $0.caseInsensitiveCompare(pseudo) == .orderedSame }
+        if etaitManuel {
+            enregistrerSuivisRedditManuels(
+                manuels.filter { $0.caseInsensitiveCompare(pseudo) != .orderedSame },
+                defaults: defaults,
+                notifier: notifier
+            )
+        }
+        // Mémorise la suppression locale pour qu'un rechargement de `/prefs/friends/`
+        // ne réintroduise pas le compte.
+        enregistrerSuivisRedditMasques(
+            chargerSuivisRedditMasques(defaults: defaults) + [pseudo.lowercased()],
             defaults: defaults,
             notifier: notifier
         )
     }
 
-    /// Renomme un suivi manuel (X ou TikTok) en gardant sa place dans la liste et
+    /// Renomme un suivi manuel en gardant sa place dans la liste et
     /// en transférant son historique (statut et coche) sur le nouveau pseudo.
     @discardableResult
     public static func renommerSuiviManuel(
@@ -416,6 +576,13 @@ public enum SuiviStore {
         let ancienneCle = pseudoActuel.lowercased()
         let nouvelleCle = nouveauPseudo.lowercased()
         if ancienneCle != nouvelleCle {
+            noterJournal(
+                ajouts: [nouveauPseudo],
+                suppressions: [pseudoActuel],
+                etatsMaj: [nouveauPseudo],
+                plateforme: plateforme,
+                defaults: defaults
+            )
             var etats = charger(plateforme: plateforme, defaults: defaults)
             if let etat = etats.removeValue(forKey: ancienneCle) {
                 var fusion = etat
@@ -440,14 +607,26 @@ public enum SuiviStore {
             liste[index] = nouveauPseudo
             enregistrerListe(liste, plateforme: plateforme, defaults: defaults, notifier: notifier)
         }
+        if plateforme == .reddit {
+            var manuels = chargerSuivisRedditManuels(defaults: defaults)
+            if let idxManuel = manuels.firstIndex(where: { $0.caseInsensitiveCompare(pseudoActuel) == .orderedSame }) {
+                manuels[idxManuel] = nouveauPseudo
+                enregistrerSuivisRedditManuels(manuels, defaults: defaults, notifier: notifier)
+            }
+            let masques = chargerSuivisRedditMasques(defaults: defaults)
+                .filter { $0.caseInsensitiveCompare(nouveauPseudo) != .orderedSame }
+            enregistrerSuivisRedditMasques(masques, defaults: defaults, notifier: false)
+        }
         return nouveauPseudo
     }
 
-    /// Retourne les suivis connus hors connexion : la liste synchronisée si présente,
+    /// Retourne les suivis connus hors connexion : la liste synchronisée dès qu'elle
+    /// a déjà été enregistrée (même vide après suppression du dernier compte),
     /// sinon un repli sur les comptes ayant déjà un statut ou une coche (anciennes sauvegardes).
     public static func pseudosConnus(plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard) -> [String] {
-        let liste = chargerListe(plateforme: plateforme, defaults: defaults)
-        if !liste.isEmpty { return liste }
+        if defaults.object(forKey: cleListe(pour: plateforme)) != nil {
+            return chargerListe(plateforme: plateforme, defaults: defaults)
+        }
         let etats = charger(plateforme: plateforme, defaults: defaults)
         let marques = chargerMarques(plateforme: plateforme, defaults: defaults)
         return Set(etats.keys).union(marques).sorted()
@@ -479,10 +658,13 @@ public enum SuiviStore {
     }
 
     public static func enregistrerMarques(_ marques: Set<String>, plateforme: PlateformeSuivi = .reddit, defaults: UserDefaults = .standard, notifier: Bool = true) {
+        let precedentes = chargerMarques(plateforme: plateforme, defaults: defaults)
         guard let donnees = try? JSONEncoder().encode(marques.sorted()) else { return }
         defaults.set(donnees, forKey: cleMarques(pour: plateforme))
         if defaults === UserDefaults.standard { viderCache() }
         if notifier {
+            let modifies = precedentes.symmetricDifference(marques)
+            noterJournal(etatsMaj: Array(modifies), plateforme: plateforme, defaults: defaults)
             NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
         }
     }
@@ -532,7 +714,7 @@ public enum SuiviStore {
 }
 
 /// La seule copie envoyée au serveur : tous les comptes suivis (Reddit, X et TikTok) et leurs statuts.
-public struct PocketSnapshot: Codable {
+public struct PocketSnapshot: Codable, Sendable {
     /// Liste complète des comptes Reddit suivis (casse d'origine conservée).
     public var suivis: [String]
     /// Statut Reddit (coche, dernier téléchargement, dernier upload) indexé par pseudo en minuscules.
@@ -547,9 +729,23 @@ public struct PocketSnapshot: Codable {
     public var comptesTikTok: [String: CompteSuiviEtat]
     /// Comptes Reddit ajoutés à la main, que la liste d'amis ne porte pas.
     public var suivisManuelsReddit: [String]
+    /// Comptes Reddit supprimés localement, masqués lors des rafraîchissements.
+    public var suivisMasquesReddit: [String]
+    /// Horodatages et pierres tombales par plateforme pour la fusion multi-appareils.
+    public var journalReddit: SuiviJournalSync
+    public var journalX: SuiviJournalSync
+    public var journalTikTok: SuiviJournalSync
+
+    private var suivisPresent: Bool
+    private var suivisXPresent: Bool
+    private var suivisTikTokPresent: Bool
+    private var suivisManuelsRedditPresent: Bool
+    private var suivisMasquesRedditPresent: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case suivis, comptes, suivisX, comptesX, suivisTikTok, comptesTikTok, suivisManuelsReddit
+        case suivis, comptes, suivisX, comptesX, suivisTikTok, comptesTikTok
+        case suivisManuelsReddit, suivisMasquesReddit
+        case journalReddit, journalX, journalTikTok
     }
 
     public init(
@@ -559,7 +755,11 @@ public struct PocketSnapshot: Codable {
         comptesX: [String: CompteSuiviEtat] = [:],
         suivisTikTok: [String] = [],
         comptesTikTok: [String: CompteSuiviEtat] = [:],
-        suivisManuelsReddit: [String] = []
+        suivisManuelsReddit: [String] = [],
+        suivisMasquesReddit: [String] = [],
+        journalReddit: SuiviJournalSync = SuiviJournalSync(),
+        journalX: SuiviJournalSync = SuiviJournalSync(),
+        journalTikTok: SuiviJournalSync = SuiviJournalSync()
     ) {
         self.suivis = SuiviStore.normaliserListe(suivis)
         self.comptes = comptes
@@ -568,22 +768,42 @@ public struct PocketSnapshot: Codable {
         self.suivisTikTok = SuiviStore.normaliserListe(suivisTikTok)
         self.comptesTikTok = comptesTikTok
         self.suivisManuelsReddit = SuiviStore.normaliserListe(suivisManuelsReddit)
+        self.suivisMasquesReddit = SuiviStore.normaliserListe(suivisMasquesReddit)
+        self.journalReddit = journalReddit
+        self.journalX = journalX
+        self.journalTikTok = journalTikTok
+        self.suivisPresent = true
+        self.suivisXPresent = true
+        self.suivisTikTokPresent = true
+        self.suivisManuelsRedditPresent = true
+        self.suivisMasquesRedditPresent = true
     }
 
-    /// Tolère une ancienne copie qui ne contenait pas certains champs.
+    /// Tolère une ancienne copie qui ne contenait pas certains champs : un champ
+    /// absent n'écrase pas la donnée locale lors de `appliquer()`.
     public init(from decoder: Decoder) throws {
         let conteneur = try decoder.container(keyedBy: CodingKeys.self)
-        let bruts = try conteneur.decodeIfPresent([String].self, forKey: .suivis) ?? []
-        suivis = SuiviStore.normaliserListe(bruts)
+        let bruts = try conteneur.decodeIfPresent([String].self, forKey: .suivis)
+        suivisPresent = (bruts != nil)
+        suivis = SuiviStore.normaliserListe(bruts ?? [])
         comptes = try conteneur.decodeIfPresent([String: CompteSuiviEtat].self, forKey: .comptes) ?? [:]
-        let brutsX = try conteneur.decodeIfPresent([String].self, forKey: .suivisX) ?? []
-        suivisX = SuiviStore.normaliserListe(brutsX)
+        let brutsX = try conteneur.decodeIfPresent([String].self, forKey: .suivisX)
+        suivisXPresent = (brutsX != nil)
+        suivisX = SuiviStore.normaliserListe(brutsX ?? [])
         comptesX = try conteneur.decodeIfPresent([String: CompteSuiviEtat].self, forKey: .comptesX) ?? [:]
-        let brutsTikTok = try conteneur.decodeIfPresent([String].self, forKey: .suivisTikTok) ?? []
-        suivisTikTok = SuiviStore.normaliserListe(brutsTikTok)
+        let brutsTikTok = try conteneur.decodeIfPresent([String].self, forKey: .suivisTikTok)
+        suivisTikTokPresent = (brutsTikTok != nil)
+        suivisTikTok = SuiviStore.normaliserListe(brutsTikTok ?? [])
         comptesTikTok = try conteneur.decodeIfPresent([String: CompteSuiviEtat].self, forKey: .comptesTikTok) ?? [:]
-        let brutsManuels = try conteneur.decodeIfPresent([String].self, forKey: .suivisManuelsReddit) ?? []
-        suivisManuelsReddit = SuiviStore.normaliserListe(brutsManuels)
+        let brutsManuels = try conteneur.decodeIfPresent([String].self, forKey: .suivisManuelsReddit)
+        suivisManuelsRedditPresent = (brutsManuels != nil)
+        suivisManuelsReddit = SuiviStore.normaliserListe(brutsManuels ?? [])
+        let brutsMasques = try conteneur.decodeIfPresent([String].self, forKey: .suivisMasquesReddit)
+        suivisMasquesRedditPresent = (brutsMasques != nil)
+        suivisMasquesReddit = SuiviStore.normaliserListe(brutsMasques ?? [])
+        journalReddit = try conteneur.decodeIfPresent(SuiviJournalSync.self, forKey: .journalReddit) ?? SuiviJournalSync()
+        journalX = try conteneur.decodeIfPresent(SuiviJournalSync.self, forKey: .journalX) ?? SuiviJournalSync()
+        journalTikTok = try conteneur.decodeIfPresent(SuiviJournalSync.self, forKey: .journalTikTok) ?? SuiviJournalSync()
     }
 
     private static func fusionnerEtats(plateforme: PlateformeSuivi, defaults: UserDefaults) -> [String: CompteSuiviEtat] {
@@ -602,21 +822,131 @@ public struct PocketSnapshot: Codable {
 
     @MainActor
     public static func capturer(defaults: UserDefaults = .standard) -> PocketSnapshot {
-        PocketSnapshot(
+        var snapshot = PocketSnapshot(
             suivis: SuiviStore.chargerListe(plateforme: .reddit, defaults: defaults),
             comptes: fusionnerEtats(plateforme: .reddit, defaults: defaults),
             suivisX: SuiviStore.chargerListe(plateforme: .x, defaults: defaults),
             comptesX: fusionnerEtats(plateforme: .x, defaults: defaults),
             suivisTikTok: SuiviStore.chargerListe(plateforme: .tiktok, defaults: defaults),
             comptesTikTok: fusionnerEtats(plateforme: .tiktok, defaults: defaults),
-            suivisManuelsReddit: SuiviStore.chargerSuivisRedditManuels(defaults: defaults)
+            suivisManuelsReddit: SuiviStore.chargerSuivisRedditManuels(defaults: defaults),
+            suivisMasquesReddit: SuiviStore.chargerSuivisRedditMasques(defaults: defaults),
+            journalReddit: SuiviStore.chargerJournal(plateforme: .reddit, defaults: defaults),
+            journalX: SuiviStore.chargerJournal(plateforme: .x, defaults: defaults),
+            journalTikTok: SuiviStore.chargerJournal(plateforme: .tiktok, defaults: defaults)
         )
+        snapshot.suivisPresent = defaults.object(forKey: SuiviStore.cleListe) != nil
+        snapshot.suivisXPresent = defaults.object(forKey: SuiviStore.cleListeX) != nil
+        snapshot.suivisTikTokPresent = defaults.object(forKey: SuiviStore.cleListeTikTok) != nil
+        snapshot.suivisManuelsRedditPresent = defaults.object(forKey: SuiviStore.cleManuelsReddit) != nil
+        snapshot.suivisMasquesRedditPresent = defaults.object(forKey: SuiviStore.cleMasquesReddit) != nil
+        return snapshot
+    }
+
+    /// Fusionne l'état local (`self`) avec une copie distante en respectant les
+    /// horodatages et pierres tombales : une suppression plus récente que le
+    /// dernier ajout ne ressuscite pas depuis un second appareil.
+    public func fusionner(avec distant: PocketSnapshot) -> PocketSnapshot {
+        func fusionnerListe(_ local: [String], _ remote: [String], journal: SuiviJournalSync) -> [String] {
+            let union = SuiviStore.normaliserListe(local + remote)
+            return union.filter { !journal.estSupprime($0) }
+        }
+
+        func fusionnerDicoEtats(
+            _ local: [String: CompteSuiviEtat],
+            _ remote: [String: CompteSuiviEtat],
+            journalLocal: SuiviJournalSync,
+            journalDistant: SuiviJournalSync
+        ) -> [String: CompteSuiviEtat] {
+            var resultat: [String: CompteSuiviEtat] = [:]
+            for cle in Set(local.keys).union(remote.keys) {
+                switch (local[cle], remote[cle]) {
+                case let (l?, d?):
+                    let dateL = journalLocal.etatsMaj[cle] ?? .distantPast
+                    let dateD = journalDistant.etatsMaj[cle] ?? .distantPast
+                    let marque: Bool
+                    if dateL > dateD {
+                        marque = l.marque
+                    } else if dateD > dateL {
+                        marque = d.marque
+                    } else {
+                        marque = l.marque || d.marque
+                    }
+                    resultat[cle] = CompteSuiviEtat(
+                        marque: marque,
+                        dernierTelechargement: [l.dernierTelechargement, d.dernierTelechargement].compactMap { $0 }.max(),
+                        dernierUpload: [l.dernierUpload, d.dernierUpload].compactMap { $0 }.max()
+                    )
+                case let (l?, nil):
+                    resultat[cle] = l
+                case let (nil, d?):
+                    resultat[cle] = d
+                case (nil, nil):
+                    break
+                }
+            }
+            return resultat
+        }
+
+        let jReddit = journalReddit.fusionner(avec: distant.journalReddit)
+        let jX = journalX.fusionner(avec: distant.journalX)
+        let jTikTok = journalTikTok.fusionner(avec: distant.journalTikTok)
+
+        let manuelsReddit: [String]
+        if suivisManuelsRedditPresent && distant.suivisManuelsRedditPresent {
+            manuelsReddit = fusionnerListe(suivisManuelsReddit, distant.suivisManuelsReddit, journal: jReddit)
+        } else if distant.suivisManuelsRedditPresent {
+            manuelsReddit = distant.suivisManuelsReddit.filter { !jReddit.estSupprime($0) }
+        } else {
+            manuelsReddit = suivisManuelsReddit.filter { !jReddit.estSupprime($0) }
+        }
+
+        let masquesReddit: [String]
+        if suivisMasquesRedditPresent || distant.suivisMasquesRedditPresent {
+            let unionMasques = SuiviStore.normaliserListe(suivisMasquesReddit + distant.suivisMasquesReddit)
+            masquesReddit = unionMasques.filter { pseudo in
+                let cle = pseudo.lowercased()
+                let ajout = jReddit.ajouts[cle] ?? .distantPast
+                let supp = jReddit.suppressions[cle] ?? .distantPast
+                return ajout <= supp
+            }
+        } else {
+            masquesReddit = []
+        }
+
+        var fusion = PocketSnapshot(
+            suivis: fusionnerListe(suivis, distant.suivis, journal: jReddit),
+            comptes: fusionnerDicoEtats(comptes, distant.comptes, journalLocal: journalReddit, journalDistant: distant.journalReddit),
+            suivisX: fusionnerListe(suivisX, distant.suivisX, journal: jX),
+            comptesX: fusionnerDicoEtats(comptesX, distant.comptesX, journalLocal: journalX, journalDistant: distant.journalX),
+            suivisTikTok: fusionnerListe(suivisTikTok, distant.suivisTikTok, journal: jTikTok),
+            comptesTikTok: fusionnerDicoEtats(comptesTikTok, distant.comptesTikTok, journalLocal: journalTikTok, journalDistant: distant.journalTikTok),
+            suivisManuelsReddit: manuelsReddit,
+            suivisMasquesReddit: masquesReddit,
+            journalReddit: jReddit,
+            journalX: jX,
+            journalTikTok: jTikTok
+        )
+        fusion.suivisPresent = suivisPresent || distant.suivisPresent
+        fusion.suivisXPresent = suivisXPresent || distant.suivisXPresent
+        fusion.suivisTikTokPresent = suivisTikTokPresent || distant.suivisTikTokPresent
+        fusion.suivisManuelsRedditPresent = suivisManuelsRedditPresent || distant.suivisManuelsRedditPresent
+        fusion.suivisMasquesRedditPresent = suivisMasquesRedditPresent || distant.suivisMasquesRedditPresent
+        return fusion
     }
 
     @MainActor
     public func appliquer(defaults: UserDefaults = .standard) {
-        SuiviStore.enregistrerListe(suivis, plateforme: .reddit, defaults: defaults, notifier: false)
-        SuiviStore.enregistrerSuivisRedditManuels(suivisManuelsReddit, defaults: defaults, notifier: false)
+        if suivisPresent {
+            SuiviStore.enregistrerListe(suivis, plateforme: .reddit, defaults: defaults, notifier: false)
+        }
+        if suivisManuelsRedditPresent {
+            SuiviStore.enregistrerSuivisRedditManuels(suivisManuelsReddit, defaults: defaults, notifier: false)
+        }
+        if suivisMasquesRedditPresent {
+            SuiviStore.enregistrerSuivisRedditMasques(suivisMasquesReddit, defaults: defaults, notifier: false)
+        }
+        SuiviStore.enregistrerJournal(journalReddit, plateforme: .reddit, defaults: defaults)
         SuiviStore.enregistrer(comptes, plateforme: .reddit, defaults: defaults, notifier: false)
         SuiviStore.enregistrerMarques(
             Set(comptes.filter { $0.value.marque }.keys),
@@ -625,7 +955,10 @@ public struct PocketSnapshot: Codable {
             notifier: false
         )
 
-        SuiviStore.enregistrerListe(suivisX, plateforme: .x, defaults: defaults, notifier: false)
+        if suivisXPresent {
+            SuiviStore.enregistrerListe(suivisX, plateforme: .x, defaults: defaults, notifier: false)
+        }
+        SuiviStore.enregistrerJournal(journalX, plateforme: .x, defaults: defaults)
         SuiviStore.enregistrer(comptesX, plateforme: .x, defaults: defaults, notifier: false)
         SuiviStore.enregistrerMarques(
             Set(comptesX.filter { $0.value.marque }.keys),
@@ -634,7 +967,10 @@ public struct PocketSnapshot: Codable {
             notifier: false
         )
 
-        SuiviStore.enregistrerListe(suivisTikTok, plateforme: .tiktok, defaults: defaults, notifier: false)
+        if suivisTikTokPresent {
+            SuiviStore.enregistrerListe(suivisTikTok, plateforme: .tiktok, defaults: defaults, notifier: false)
+        }
+        SuiviStore.enregistrerJournal(journalTikTok, plateforme: .tiktok, defaults: defaults)
         SuiviStore.enregistrer(comptesTikTok, plateforme: .tiktok, defaults: defaults, notifier: false)
         SuiviStore.enregistrerMarques(
             Set(comptesTikTok.filter { $0.value.marque }.keys),

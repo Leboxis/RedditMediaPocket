@@ -6,16 +6,24 @@ public struct FollowingPreviewMedia: Hashable, Identifiable, Sendable {
     public let id: String
     public let url: URL
     public let isVideo: Bool
-    /// Vignette publiée pour une vidéo, affichée avant lecture. `nil` quand la
-    /// plateforme n'en publie pas : la carte montre alors le bouton de lecture
-    /// seul, sans annoncer un aperçu manquant.
+    /// Vignette publiée pour une vidéo (ou version réduite d'une image X),
+    /// affichée avant ouverture plein écran. `nil` quand la plateforme n'en
+    /// publie pas : la carte montre alors le bouton de lecture seul, sans
+    /// annoncer un aperçu manquant.
     public let thumbnail: URL?
+    /// Miroirs CDN (TikTok) essayés si l'URL primaire est refusée.
+    public let mirrors: [URL]
+    /// En-têtes requis par le CDN (Referer et User-Agent exact pour TikTok).
+    public let headers: [String: String]?
 
-    public init(id: String, url: URL, isVideo: Bool, thumbnail: URL? = nil) {
+    public init(id: String, url: URL, isVideo: Bool, thumbnail: URL? = nil,
+                mirrors: [URL] = [], headers: [String: String]? = nil) {
         self.id = id
         self.url = url
         self.isVideo = isVideo
         self.thumbnail = thumbnail
+        self.mirrors = mirrors
+        self.headers = headers
     }
 }
 
@@ -43,9 +51,13 @@ public extension FollowingPreviewPost {
     /// produit rien : le fil ne sert qu'aux médias.
     static func fromX(_ posts: [XPost]) -> [FollowingPreviewPost] {
         posts.compactMap { post in
-            let medias = post.media.map {
-                FollowingPreviewMedia(id: $0.id, url: $0.url, isVideo: $0.kind != .image,
-                                      thumbnail: $0.thumbnail)
+            let medias = post.media.map { media in
+                let thumb = media.kind == .image
+                    ? XTwitterMedia.previewImageURL(for: media.url)
+                    : media.thumbnail
+                return FollowingPreviewMedia(id: media.id, url: media.url,
+                                             isVideo: media.kind != .image,
+                                             thumbnail: thumb)
             }
             guard !medias.isEmpty else { return nil }
             return FollowingPreviewPost(id: post.id, text: post.text,
@@ -53,13 +65,14 @@ public extension FollowingPreviewPost {
         }
     }
 
-    /// Publications d'un compte TikTok, dans l'ordre servi par la page profil
-    /// ou par la première page de `item_list`.
-    static func fromTikTok(_ posts: [TikTokPost]) -> [FollowingPreviewPost] {
+    /// Publications d'un compte TikTok, dans l'ordre servi par la page profil,
+    /// par la première page de `item_list` ou par la WebView.
+    static func fromTikTok(_ posts: [TikTokPost], mediaHeaders: [String: String]? = nil) -> [FollowingPreviewPost] {
         posts.compactMap { post in
             let medias = post.media.map {
                 FollowingPreviewMedia(id: $0.id, url: $0.url, isVideo: $0.kind == .video,
-                                      thumbnail: $0.thumbnail)
+                                      thumbnail: $0.thumbnail, mirrors: $0.mirrors,
+                                      headers: mediaHeaders)
             }
             guard !medias.isEmpty else { return nil }
             return FollowingPreviewPost(id: post.id, text: post.text,

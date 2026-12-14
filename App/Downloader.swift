@@ -960,22 +960,28 @@ final class Downloader {
         // Compte suivi visé (Reddit, X ou TikTok) : figé au démarrage, l'utilisateur
         // peut changer de source pendant le parcours sans fausser la date enregistrée.
         let compteSuivi: (plateforme: PlateformeSuivi, pseudo: String)? = {
-            guard !username.isEmpty else { return nil }
-            if sourceKind == "u" {
-                return (.reddit, username.lowercased())
+            guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  sourceKind != "saved", sourceKind != "ts", sourceKind != "tws" else { return nil }
+            let lowerUser = username.lowercased()
+            let skipPrefix = username.contains("/")
+                || (sourceKind == "tw" && username.hasPrefix("@"))
+                || lowerUser.contains("redgifs.com")
+                || lowerUser.contains("tiktok.com")
+                || lowerUser.contains("instagram.com")
+                || lowerUser.contains("x.com/")
+                || lowerUser.contains("twitter.com/")
+                || lowerUser.contains("x-fetish.tube")
+                || lowerUser.contains("xmegadrive.com")
+                || lowerUser.contains("reddit.com/")
+                || lowerUser.contains("redd.it/")
+            let text = skipPrefix ? username : "\(sourceKind)/\(username)"
+            guard let parsed = try? FeedSource.parse(text) else { return nil }
+            switch parsed {
+            case .user(let name): return (.reddit, name.lowercased())
+            case .twitterUser(let name): return (.x, name.lowercased())
+            case .tiktokUser(let name): return (.tiktok, name.lowercased())
+            default: return nil
             }
-            if sourceKind == "tw" {
-                let propre = (try? XTwitterAPI.username(username)) ?? username
-                return (.x, propre.lowercased())
-            }
-            if sourceKind == "tt" {
-                let text = username.contains("/") || username.lowercased().contains("tiktok.com")
-                    ? username : "tt/\(username)"
-                if case .tiktokUser(let name) = try? FeedSource.parse(text) {
-                    return (.tiktok, name.lowercased())
-                }
-            }
-            return nil
         }()
         LogCenter.info(L("Démarrage : \(target), \(sessionLimit) transferts simultanés.", "Starting: \(target), \(sessionLimit) simultaneous transfers."))
         // Relance manuelle : on oublie les pauses enregistrées et on retente
@@ -1084,7 +1090,8 @@ final class Downloader {
             let data = try await fetchX(XTwitterAPI.userByScreenName(username: pseudo))
             let compte = try XTwitterAccount.parse(data)
             await XSession.shared.recordAPIAcceptance(true)
-            if compte.isProtected { throw XTwitterError.unknownAccount }
+            // Un compte protégé que l'utilisateur suit est lisible avec sa session :
+            // on ne rejette que UserUnavailable / compte inexistant (traité par parse).
             return SuiviResolution(pseudo: compte.username ?? pseudo, verifie: true)
 
         case .tiktok:
@@ -1124,11 +1131,40 @@ final class Downloader {
             let page = try await network.data(profileURL, headers: TikTokAPI.headers(referer: profileURL))
             let profile = try TikTokWeb.parseProfile(page)
             await TikTokSession.shared.recordAPIAcceptance(true)
-            if !profile.posts.isEmpty { return FollowingPreviewPost.fromTikTok(profile.posts) }
-            let desktopURL = TikTokAPI.desktopItemListURL(secUid: profile.secUid, cursor: 0)
-            let headers = TikTokAPI.headers(referer: profileURL, browserAgent: TikTokAPI.desktopUserAgent)
-            let first = try await network.data(desktopURL, headers: headers)
-            return FollowingPreviewPost.fromTikTok(try TikTokWeb.parseItemList(first).posts)
+            if !profile.posts.isEmpty {
+                return FollowingPreviewPost.fromTikTok(profile.posts, mediaHeaders: TikTokAPI.mediaHeaders())
+            }
+            do {
+                let desktopURL = TikTokAPI.desktopItemListURL(secUid: profile.secUid, cursor: 0)
+                let headers = TikTokAPI.headers(referer: profileURL, browserAgent: TikTokAPI.desktopUserAgent)
+                let first = try await network.data(desktopURL, headers: headers)
+                let desktopPosts = try TikTokWeb.parseItemList(first).posts
+                if !desktopPosts.isEmpty {
+                    return FollowingPreviewPost.fromTikTok(
+                        desktopPosts,
+                        mediaHeaders: TikTokAPI.mediaHeaders(browserAgent: TikTokAPI.desktopUserAgent)
+                    )
+                }
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw error }
+            }
+            // Repli WebView (comme `runTikTok`) lorsque l'hydratation du profil est vide
+            // et que `item_list` desktop est refusé ou vide sans signature JS.
+            let paginator = TikTokWebPaginator()
+            defer { paginator.close() }
+            guard await paginator.start(username: username) else { return [] }
+            try Task.checkCancellation()
+            guard let data = await paginator.nextPage() else {
+                if paginator.sawOnlyEmptyItemLists {
+                    throw TikTokError.verificationRequired
+                }
+                return []
+            }
+            let webPosts = try TikTokWeb.parseItemList(data).posts
+            return FollowingPreviewPost.fromTikTok(
+                webPosts,
+                mediaHeaders: TikTokAPI.mediaHeaders(browserAgent: paginator.pageUserAgent)
+            )
         }
     }
 
@@ -1279,7 +1315,7 @@ final class Downloader {
         return posts
     }
 
-    func previewImageData(_ url: URL) async throws -> Data {
+    func previewImageData(_ url: URL, headers: [String: String]? = nil) async throws -> Data {
         try Task.checkCancellation()
         let revision = RedditSession.shared.revision
         if previewSessionRevision != revision {
@@ -1288,7 +1324,7 @@ final class Downloader {
             previewSessionRevision = revision
         }
         if let cached = previewCache.object(forKey: url as NSURL) { return cached as Data }
-        let data = try await network.data(url)
+        let data = try await network.data(url, headers: headers)
         try Task.checkCancellation()
         // Do not let a response from an earlier session populate the current cache.
         if RedditSession.shared.revision == revision, data.count <= 4 * 1024 * 1024 {
@@ -1299,7 +1335,7 @@ final class Downloader {
 
     /// Vignette pré-décodée hors `@MainActor` (960 px max, décodage immédiat)
     /// pour éviter les micro-saccades de `FollowingView` et `SavedPostsView`.
-    func previewThumbnail(_ url: URL) async throws -> UIImage? {
+    func previewThumbnail(_ url: URL, headers: [String: String]? = nil) async throws -> UIImage? {
         try Task.checkCancellation()
         let revision = RedditSession.shared.revision
         if previewSessionRevision != revision {
@@ -1308,7 +1344,7 @@ final class Downloader {
             previewSessionRevision = revision
         }
         if let cached = previewThumbnailCache.object(forKey: url as NSURL) { return cached }
-        let data = try await previewImageData(url)
+        let data = try await previewImageData(url, headers: headers)
         try Task.checkCancellation()
         let decoded = await Task.detached(priority: .utility) { () -> UIImage? in
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -1358,7 +1394,7 @@ final class Downloader {
     /// Résout chaque média en original temporaire, dans l'ordre, avec une
     /// concurrence bornée ; l'échec d'un média ne bloque pas les autres et la
     /// position de chaque résultat reste alignée sur la liste demandée.
-    func previewMediaList(_ media: [Media]) async throws -> [URL?] {
+    func previewMediaList(_ media: [Media], headers: [String: String]? = nil, mirrors: [[URL]] = []) async throws -> [URL?] {
         guard !media.isEmpty else { return [] }
         LogCenter.net(L("Aperçu : résolution de \(media.count) médias…", "Preview: resolving \(media.count) media…"))
         var slots = [URL?](repeating: nil, count: media.count)
@@ -1369,8 +1405,9 @@ final class Downloader {
                 while next < min(limit, media.count) {
                     let index = next
                     next += 1
+                    let itemMirrors = mirrors.indices.contains(index) ? mirrors[index] : []
                     group.addTask {
-                        do { return (index, try await self.resolveAndDownload(media[index]).url, nil) }
+                        do { return (index, try await self.resolveAndDownload(media[index], headers: headers, mirrors: itemMirrors).url, nil) }
                         catch is CancellationError { return (index, nil, nil) }
                         catch { return (index, nil, error.localizedDescription) }
                     }

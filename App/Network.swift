@@ -394,7 +394,20 @@ final class Network {
             guard mime.hasPrefix("image/") || mime.hasPrefix("video/") || mime.hasPrefix("audio/") || mime == "application/octet-stream" else {
                 throw NetworkError.invalid(L("Le serveur n’a pas renvoyé un média (\(mime)).", "The server did not return media (\(mime))."))
             }
-            let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension
+            let ext: String
+            if !url.pathExtension.isEmpty {
+                ext = url.pathExtension
+            } else {
+                switch mime.lowercased() {
+                case "image/jpeg", "image/jpg": ext = "jpg"
+                case "image/png": ext = "png"
+                case "image/webp": ext = "webp"
+                case "image/gif": ext = "gif"
+                case "image/heic": ext = "heic"
+                case "video/quicktime": ext = "mov"
+                default: ext = "mp4"
+                }
+            }
             let (persistent, sizeKB) = try await Task.detached(priority: .userInitiated) { () -> (URL, Int) in
                 let persistent = FileManager.default.temporaryDirectory
                     .appendingPathComponent(UUID().uuidString)

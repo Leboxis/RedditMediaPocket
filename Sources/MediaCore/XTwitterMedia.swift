@@ -209,6 +209,16 @@ public enum XTwitterMedia {
         return nil
     }
 
+    /// URL réduite pour l'aperçu d'une image X (`name=medium` au lieu de `name=orig`),
+    /// afin d'éviter de télécharger des originaux de plusieurs Mo pour des vignettes.
+    public static func previewImageURL(for url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = (components.queryItems ?? []).filter { $0.name != "name" }
+        items.append(URLQueryItem(name: "name", value: "medium"))
+        components.queryItems = items
+        return components.url ?? url
+    }
+
     /// Choisit la meilleure qualité téléchargeable parmi les variantes publiées.
     ///
     /// Pour `photo` : `name=orig` est l'original téléversé, la seule version non

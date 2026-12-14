@@ -315,4 +315,90 @@ final class PocketSnapshotTests: XCTestCase {
         defaults.set(directData, forKey: SuiviStore.cleMarquesX)
         XCTAssertEqual(SuiviStore.chargerMarques(plateforme: .x), ["direct_user"])
     }
+
+    @MainActor
+    func testSuppressionDernierCompteNeLeFaitPasReapparaitre() throws {
+        _ = try SuiviStore.ajouterSuiviX("Alice_X", defaults: defaults, notifier: false)
+        _ = try SuiviStore.ajouterSuiviX("Bob_X", defaults: defaults, notifier: false)
+        SuiviStore.enregistrer(
+            ["alice_x": CompteSuiviEtat(marque: true, dernierTelechargement: Date()),
+             "bob_x": CompteSuiviEtat(marque: true, dernierTelechargement: Date())],
+            plateforme: .x, defaults: defaults, notifier: false
+        )
+        SuiviStore.enregistrerMarques(["alice_x", "bob_x"], plateforme: .x, defaults: defaults, notifier: false)
+
+        SuiviStore.supprimerSuiviX("Alice_X", defaults: defaults, notifier: false)
+        XCTAssertEqual(SuiviStore.pseudosConnus(plateforme: .x, defaults: defaults), ["Bob_X"])
+
+        SuiviStore.supprimerSuiviX("Bob_X", defaults: defaults, notifier: false)
+        XCTAssertEqual(SuiviStore.pseudosConnus(plateforme: .x, defaults: defaults), [])
+    }
+
+    @MainActor
+    func testSuppressionAmiRedditResteMasqueeAuRafraichissement() throws {
+        SuiviStore.enregistrerListeDistante(["friend1", "friend2"], plateforme: .reddit, defaults: defaults, notifier: false)
+        SuiviStore.supprimerSuiviManuel("friend1", plateforme: .reddit, defaults: defaults, notifier: false)
+
+        SuiviStore.enregistrerListeDistante(["friend1", "friend2"], plateforme: .reddit, defaults: defaults, notifier: false)
+        XCTAssertEqual(SuiviStore.chargerListe(plateforme: .reddit, defaults: defaults), ["friend2"])
+
+        // Un réajout manuel démasque le compte.
+        _ = try SuiviStore.ajouterSuiviManuel("friend1", plateforme: .reddit, defaults: defaults, notifier: false)
+        SuiviStore.enregistrerListeDistante(["friend1", "friend2"], plateforme: .reddit, defaults: defaults, notifier: false)
+        XCTAssertEqual(SuiviStore.chargerListe(plateforme: .reddit, defaults: defaults), ["friend1", "friend2"])
+    }
+
+    @MainActor
+    func testAncienneSauvegardeSansProvenanceNeffacePasManuelsReddit() throws {
+        _ = try SuiviStore.ajouterSuiviManuel("manuel1", plateforme: .reddit, defaults: defaults, notifier: false)
+        let ancienJSON = #"{"suivis":["remote1","manuel1"],"comptes":{}}"#.data(using: .utf8)!
+        let ancien = try JSONDecoder().decode(PocketSnapshot.self, from: ancienJSON)
+        ancien.appliquer(defaults: defaults)
+
+        XCTAssertEqual(SuiviStore.chargerSuivisRedditManuels(defaults: defaults), ["manuel1"])
+        SuiviStore.enregistrerListeDistante(["remote1"], plateforme: .reddit, defaults: defaults, notifier: false)
+        XCTAssertEqual(SuiviStore.chargerListe(plateforme: .reddit, defaults: defaults), ["remote1", "manuel1"])
+    }
+
+    @MainActor
+    func testRenommageRedditDeplaceLaProvenanceManuelle() throws {
+        _ = try SuiviStore.ajouterSuiviManuel("ancien_u", plateforme: .reddit, defaults: defaults, notifier: false)
+        _ = try SuiviStore.renommerSuiviManuel("ancien_u", saisie: "nouveau_u", plateforme: .reddit, defaults: defaults, notifier: false)
+
+        XCTAssertEqual(SuiviStore.chargerSuivisRedditManuels(defaults: defaults), ["nouveau_u"])
+        SuiviStore.enregistrerListeDistante(["remote1"], plateforme: .reddit, defaults: defaults, notifier: false)
+        XCTAssertEqual(SuiviStore.chargerListe(plateforme: .reddit, defaults: defaults), ["remote1", "nouveau_u"])
+    }
+
+    @MainActor
+    func testFusionSyncRespecteLesPierresTombalesEtReajouts() {
+        let t1 = Date(timeIntervalSince1970: 1_760_100_000)
+        let t2 = Date(timeIntervalSince1970: 1_760_100_100)
+        let t3 = Date(timeIntervalSince1970: 1_760_100_200)
+
+        // Appareil B a encore Alice_X et Bob_X ajoutés à t1.
+        let localB = PocketSnapshot(
+            suivisX: ["Alice_X", "Bob_X"],
+            journalX: SuiviJournalSync(ajouts: ["alice_x": t1, "bob_x": t1])
+        )
+        // Appareil A a supprimé Alice_X à t2 et ajouté Carol_X à t2.
+        let distantA = PocketSnapshot(
+            suivisX: ["Bob_X", "Carol_X"],
+            journalX: SuiviJournalSync(
+                ajouts: ["bob_x": t1, "carol_x": t2],
+                suppressions: ["alice_x": t2]
+            )
+        )
+
+        let fusion1 = localB.fusionner(avec: distantA)
+        XCTAssertEqual(fusion1.suivisX, ["Bob_X", "Carol_X"])
+
+        // Si Appareil B réajoute Alice_X à t3 > t2, elle revient.
+        let localBReajout = PocketSnapshot(
+            suivisX: ["Bob_X", "Carol_X", "Alice_X"],
+            journalX: SuiviJournalSync(ajouts: ["alice_x": t3, "bob_x": t1, "carol_x": t2])
+        )
+        let fusion2 = localBReajout.fusionner(avec: distantA)
+        XCTAssertEqual(fusion2.suivisX, ["Bob_X", "Carol_X", "Alice_X"])
+    }
 }

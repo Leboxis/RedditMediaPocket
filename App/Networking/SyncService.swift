@@ -51,21 +51,34 @@ final class SyncService {
         }
     }
 
-    /// Envoie l'état complet au serveur (création au premier lancement, mise à jour ensuite).
+    /// Envoie l'état fusionné au serveur (création au premier lancement, fusion + mise à jour ensuite).
     func synchroniser() async {
-        guard let donnees = PocketSnapshot.capturer().jsonValue else {
-            etat = L("Préparation impossible", "Preparation failed")
-            return
-        }
-        let brouillon = ItemDraft(
-            name: "suivis",
-            type: TypeItem.suivi.rawValue,
-            description: L("Comptes Reddit suivis et dates", "Followed Reddit accounts and dates"),
-            data: donnees
-        )
         do {
             let page = try await client.list(type: TypeItem.suivi.rawValue, search: "suivis", page: 1, limit: 20)
-            if let existant = page.items.first(where: { $0.name == "suivis" }) {
+            let existant = page.items.first(where: { $0.name == "suivis" })
+            let local = PocketSnapshot.capturer()
+            let aEnvoyer: PocketSnapshot
+            if let octets = existant?.data?.donneesJSON(),
+               let distant = try? JSONDecoder().decode(PocketSnapshot.self, from: octets) {
+                aEnvoyer = local.fusionner(avec: distant)
+                restaurationRecente = true
+                aEnvoyer.appliquer()
+                restaurationRecente = false
+                NotificationCenter.default.post(name: .pocketDonneesRestaurees, object: nil)
+            } else {
+                aEnvoyer = local
+            }
+            guard let donnees = aEnvoyer.jsonValue else {
+                etat = L("Préparation impossible", "Preparation failed")
+                return
+            }
+            let brouillon = ItemDraft(
+                name: "suivis",
+                type: TypeItem.suivi.rawValue,
+                description: L("Comptes Reddit suivis et dates", "Followed Reddit accounts and dates"),
+                data: donnees
+            )
+            if let existant {
                 _ = try await client.update(id: existant.id, brouillon)
             } else {
                 _ = try await client.create(brouillon)
@@ -77,15 +90,8 @@ final class SyncService {
         }
     }
 
-    /// Récupère la copie distante et l'applique (utile après réinstallation).
+    /// Récupère la copie distante et la fusionne avec l'état local (utile après réinstallation).
     func restaurer() async {
-        restaurationRecente = true
-        defer {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                self?.restaurationRecente = false
-            }
-        }
         do {
             let page = try await client.list(type: TypeItem.suivi.rawValue, search: "suivis", page: 1, limit: 20)
             guard let element = page.items.first(where: { $0.name == "suivis" }),
@@ -94,7 +100,10 @@ final class SyncService {
                 etat = L("Aucune sauvegarde distante", "No remote backup")
                 return
             }
-            copie.appliquer()
+            let fusion = PocketSnapshot.capturer().fusionner(avec: copie)
+            restaurationRecente = true
+            fusion.appliquer()
+            restaurationRecente = false
             etat = L("Données restaurées", "Data restored")
             derniereSynchronisation = Date()
             NotificationCenter.default.post(name: .pocketDonneesRestaurees, object: nil)

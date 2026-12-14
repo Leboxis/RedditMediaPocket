@@ -13,6 +13,7 @@ struct AjoutSuiviView: View {
     @State private var saisie = ""
     @State private var enCours = false
     @State private var bilan = Bilan()
+    @State private var tacheAjout: Task<Void, Never>?
 
     private struct Bilan {
         var ajoutes: [String] = []
@@ -109,34 +110,48 @@ struct AjoutSuiviView: View {
                         ProgressView()
                     } else {
                         Button(L("Ajouter", "Add")) {
-                            Task { await ajouter() }
+                            tacheAjout?.cancel()
+                            tacheAjout = Task { await ajouter() }
                         }
                         .disabled(saisie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L("Fermer", "Close")) { dismiss() }
+                    Button(L("Fermer", "Close")) {
+                        tacheAjout?.cancel()
+                        dismiss()
+                    }
                 }
             }
         }
         .tint(DS.accentEmphasis)
+        .onDisappear {
+            tacheAjout?.cancel()
+            tacheAjout = nil
+        }
     }
 
     @MainActor private func ajouter() async {
         enCours = true
-        defer { enCours = false }
+        defer {
+            enCours = false
+            tacheAjout = nil
+        }
         var nouveau = Bilan()
         var restants: [String] = []
         for brut in SuiviStore.decouperSaisie(saisie) {
+            if Task.isCancelled { break }
             do {
                 let resolution = try await model.resoudreCompteSuivi(brut, plateforme: plateforme)
                 try Task.checkCancellation()
                 let ajout = SuiviStore.ajouterSuivisManuels(resolution.pseudo, plateforme: plateforme)
                 nouveau.ajoutes.append(contentsOf: ajout.ajoutes)
                 nouveau.dejaSuivis.append(contentsOf: ajout.dejaSuivis)
-                if !resolution.verifie { nouveau.sansVerification.append(resolution.pseudo) }
+                if plateforme != .reddit, !resolution.verifie, !ajout.ajoutes.isEmpty {
+                    nouveau.sansVerification.append(contentsOf: ajout.ajoutes)
+                }
             } catch is CancellationError {
-                return
+                break
             } catch {
                 nouveau.refuses.append("\(brut) — \(error.localizedDescription)")
                 restants.append(brut)

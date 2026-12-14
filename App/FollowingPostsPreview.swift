@@ -80,16 +80,21 @@ struct FollowingPostsPreview: View {
 
     private func postRow(_ post: FollowingPreviewPost) -> some View {
         let medias = post.media.map { Media.direct($0.url) }
+        let mirrors = post.media.map(\.mirrors)
         return VStack(alignment: .leading, spacing: DS.space(2)) {
-            ForEach(Array(medias.enumerated()), id: \.element) { index, _ in
+            ForEach(Array(post.media.enumerated()), id: \.element.id) { index, item in
                 FollowingMediaCard(
                     mediaList: medias,
                     index: index,
                     gallery: false,
                     feedID: post.id,
                     galleryID: nil,
-                    thumbnail: post.media[index].thumbnail,
-                    model: model
+                    thumbnail: item.thumbnail,
+                    model: model,
+                    isVideoOverride: item.isVideo,
+                    displayURL: item.isVideo ? nil : item.thumbnail,
+                    headers: item.headers,
+                    mirrors: mirrors
                 )
             }
             if !post.text.isEmpty {

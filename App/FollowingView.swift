@@ -71,16 +71,10 @@ struct FollowingView: View {
         enregistrerMarques(names, plateforme: plateforme)
     }
 
-    /// La coche fait partie de l'état synchronisé : on pousse vers Cloudflare.
+    /// La coche fait partie de l'état synchronisé : on enregistre via SuiviStore
+    /// pour horodater la modification dans le journal de synchro et notifier Cloudflare.
     private func enregistrerMarques(_ noms: Set<String>, plateforme: PlateformeSuivi) {
-        guard let data = try? JSONEncoder().encode(noms.sorted()) else { return }
-        switch plateforme {
-        case .reddit: downloadedUsernamesData = data
-        case .x: xDownloadedUsernamesData = data
-        case .tiktok: tikTokDownloadedUsernamesData = data
-        }
-        SuiviStore.invaliderCache()
-        NotificationCenter.default.post(name: .pocketDonneesDidChange, object: nil)
+        SuiviStore.enregistrerMarques(noms, plateforme: plateforme)
     }
 
     private func etatsDe(_ plateforme: PlateformeSuivi) -> [String: CompteSuiviEtat] {
@@ -126,7 +120,7 @@ struct FollowingView: View {
         let marques = downloadedUsernames(pour: plateforme)
         let etatsPlateforme = etatsDe(plateforme)
         let surKDrive: ((String) -> Bool)?
-        if kDriveConfigured {
+        if kDriveConfigured, kDriveIndex != nil {
             surKDrive = { (nom: String) -> Bool in
                 kDriveFolder(pour: cibleCollection(nom, plateforme: plateforme)) != nil
             }
@@ -149,6 +143,7 @@ struct FollowingView: View {
     private var compteurListes: String? {
         if plateforme == .reddit, friends == nil { return nil }
         let total = nomsPlateforme.count
+        guard total > 0 else { return nil }
         let affiches = nomsAffiches(nomsPlateforme, plateforme: plateforme).count
         let base = total == 1 ? L("1 compte", "1 account") : L("\(total) comptes", "\(total) accounts")
         guard affiches != total else { return base }
@@ -209,6 +204,12 @@ struct FollowingView: View {
                 selection.removeAll()
                 editMode = .inactive
                 suiviManuelEnEdition = nil
+            }
+            .onChange(of: recherche) { _, _ in
+                selection.formIntersection(Set(nomsAffiches(nomsPlateforme, plateforme: plateforme)))
+            }
+            .onChange(of: filtreSuivis) { _, _ in
+                selection.formIntersection(Set(nomsAffiches(nomsPlateforme, plateforme: plateforme)))
             }
             .toolbar {
                 if kDriveConfigured {
@@ -315,8 +316,10 @@ struct FollowingView: View {
             }
         }
         .tint(DS.accentEmphasis)
-        .errorAlert(erreurEditionManuelle ?? errorMessage) {
-            erreurEditionManuelle = nil
+        .errorAlert(erreurEditionManuelle ?? (plateforme == .reddit ? errorMessage : nil)) {
+            if erreurEditionManuelle != nil {
+                erreurEditionManuelle = nil
+            }
         }
         .sheet(isPresented: $ajoutPresente) {
             AjoutSuiviView(model: model, plateforme: plateforme) {
@@ -353,6 +356,12 @@ struct FollowingView: View {
             if !session.hasSession || (friends ?? []).isEmpty {
                 friends = SuiviStore.pseudosConnus(plateforme: .reddit)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pocketDonneesDidChange)) { _ in
+            // Un téléchargement ou un upload kDrive vient de mettre à jour les dates.
+            etats = SuiviStore.charger(plateforme: .reddit)
+            xEtats = SuiviStore.charger(plateforme: .x)
+            tikTokEtats = SuiviStore.charger(plateforme: .tiktok)
         }
     }
 
@@ -575,28 +584,33 @@ struct FollowingView: View {
         }
     }
 
+    private var selectionVisible: Set<String> {
+        selection.intersection(Set(nomsAffiches(nomsPlateforme, plateforme: plateforme)))
+    }
+
     private var barreSelection: some View {
-        HStack(spacing: DS.space(3)) {
+        let actifs = selectionVisible
+        return HStack(spacing: DS.space(3)) {
             Button {
                 marquerSelection(true)
             } label: {
                 Label(L("Marquer", "Mark"), systemImage: "checkmark.circle")
             }
-            .disabled(selection.isEmpty)
+            .disabled(actifs.isEmpty)
 
             Button {
                 marquerSelection(false)
             } label: {
                 Label(L("Retirer", "Unmark"), systemImage: "circle")
             }
-            .disabled(selection.isEmpty)
+            .disabled(actifs.isEmpty)
 
             Button(role: .destructive) {
                 supprimerSelection()
             } label: {
                 Label(L("Supprimer", "Delete"), systemImage: "trash")
             }
-            .disabled(selection.isEmpty)
+            .disabled(actifs.isEmpty)
 
             Spacer(minLength: 0)
 
@@ -612,23 +626,27 @@ struct FollowingView: View {
         .background(.bar)
     }
 
-    /// Marque ou retire la coche des comptes sélectionnés sans les lancer.
+    /// Marque ou retire la coche des comptes visibles sélectionnés sans les lancer.
     private func marquerSelection(_ marque: Bool) {
-        let cles = selection.map { $0.lowercased() }
+        let actifs = selectionVisible
+        guard !actifs.isEmpty else { return }
+        let cles = actifs.map { $0.lowercased() }
         var noms = downloadedUsernames(pour: plateforme)
         if marque { noms.formUnion(cles) } else { noms.subtract(cles) }
         enregistrerMarques(noms, plateforme: plateforme)
     }
 
     private func supprimerSelection() {
-        let noms = selection
+        let noms = selectionVisible
         selection.removeAll()
+        guard !noms.isEmpty else { return }
         for nom in noms {
             SuiviStore.supprimerSuiviManuel(nom, plateforme: plateforme)
         }
-        rechargerStockageLocal()
         rechargerSuivisManuels(plateforme: plateforme)
-        friends = SuiviStore.pseudosConnus(plateforme: .reddit)
+        if nomsPlateforme.isEmpty {
+            editMode = .inactive
+        }
     }
 
     @ViewBuilder
@@ -928,8 +946,10 @@ struct FollowingView: View {
     @MainActor private func rafraichir() async {
         if plateforme == .reddit, session.hasSession {
             await load()
-        } else {
+        } else if hasSyncKey {
             await restaurerDepuisServeur()
+        } else {
+            rechargerSuivisManuels(plateforme: plateforme)
         }
         if kDriveConfigured, !model.running {
             await checkKDrive()
@@ -1187,6 +1207,10 @@ struct FollowingMediaCard: View {
     let galleryID: String?
     let thumbnail: URL?
     var model: Downloader
+    let isVideoOverride: Bool?
+    let displayURL: URL?
+    let headers: [String: String]?
+    let mirrors: [[URL]]
     @State private var image: UIImage?
     @State private var imageLoaded = false
     @State private var opening = false
@@ -1196,7 +1220,9 @@ struct FollowingMediaCard: View {
     @State private var temporaryURLs: [URL] = []
 
     init(mediaList: [Media], index: Int, gallery: Bool, feedID: String,
-         galleryID: String?, thumbnail: URL?, model: Downloader) {
+         galleryID: String?, thumbnail: URL?, model: Downloader,
+         isVideoOverride: Bool? = nil, displayURL: URL? = nil,
+         headers: [String: String]? = nil, mirrors: [[URL]] = []) {
         self.mediaList = mediaList
         self.index = index
         self.gallery = gallery
@@ -1204,6 +1230,10 @@ struct FollowingMediaCard: View {
         self.galleryID = galleryID
         self.thumbnail = thumbnail
         self.model = model
+        self.isVideoOverride = isVideoOverride
+        self.displayURL = displayURL
+        self.headers = headers
+        self.mirrors = mirrors
     }
 
     private var item: Media? {
@@ -1211,11 +1241,14 @@ struct FollowingMediaCard: View {
     }
 
     private var imageURL: URL? {
-        if case .direct(let url)? = item, !isVideo(url) { return url }
+        if video { return thumbnail }
+        if let displayURL { return displayURL }
+        if case .direct(let url)? = item { return url }
         return thumbnail
     }
 
     private var video: Bool {
+        if let isVideoOverride { return isVideoOverride }
         switch item {
         case .redditVideo?, .redgifs?: return true
         case .direct(let url)?: return isVideo(url)
@@ -1256,7 +1289,7 @@ struct FollowingMediaCard: View {
             defer { imageLoaded = true }
             guard let imageURL else { return }
             do {
-                let decoded = try await model.previewThumbnail(imageURL)
+                let decoded = try await model.previewThumbnail(imageURL, headers: headers)
                 try Task.checkCancellation()
                 image = decoded
             } catch {
@@ -1275,7 +1308,7 @@ struct FollowingMediaCard: View {
                 guard !list.isEmpty else {
                     throw NetworkError.invalid(L("Aucun média trouvé dans la galerie.", "No media found in the gallery."))
                 }
-                let slots = try await model.previewMediaList(list)
+                let slots = try await model.previewMediaList(list, headers: headers, mirrors: mirrors)
                 // Décision Jev A bug 12 : si annulé entre la fin du téléchargement
                 // et l'affichage, on jette tout de suite au lieu de perdre les fichiers.
                 if Task.isCancelled {
