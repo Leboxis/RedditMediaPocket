@@ -11,6 +11,7 @@ struct FollowingView: View {
 
     @State private var session = RedditSession.shared
     @State private var kDriveFreshness = KDriveFreshnessCenter.shared
+    @State private var batch = KDriveBatchController.shared
     @Environment(\.dismiss) private var dismiss
     @State private var plateforme: PlateformeSuivi = .reddit
     @State private var friends: [String]?
@@ -28,6 +29,7 @@ struct FollowingView: View {
     @State private var filtreSuivis: FollowingFilter = .all
     @State private var selection = Set<String>()
     @State private var editMode: EditMode = .inactive
+    @State private var confirmBatchChain = false
     @AppStorage("following.downloadedUsernames") private var downloadedUsernamesData = Data()
     @AppStorage("following.x.downloadedUsernames") private var xDownloadedUsernamesData = Data()
     @AppStorage("following.tiktok.downloadedUsernames") private var tikTokDownloadedUsernamesData = Data()
@@ -197,7 +199,11 @@ struct FollowingView: View {
             .searchable(text: $recherche, prompt: L("Rechercher un compte", "Search an account"))
             .environment(\.editMode, $editMode)
             .safeAreaInset(edge: .bottom) {
-                if editMode.isEditing { barreSelection }
+                if editMode.isEditing {
+                    barreSelection
+                } else if batch.isRunning {
+                    barreProgressionChaine
+                }
             }
             .onChange(of: plateforme) { _, _ in
                 selection.removeAll()
@@ -211,30 +217,6 @@ struct FollowingView: View {
                 selection.formIntersection(Set(nomsAffiches(nomsPlateforme, plateforme: plateforme)))
             }
             .toolbar {
-                if kDriveConfigured {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            if kDriveFreshness.isCheckingAll {
-                                kDriveFreshness.stopChecking()
-                            } else {
-                                verifierFraicheurPlateforme()
-                            }
-                        } label: {
-                            if kDriveFreshness.isCheckingAll {
-                                HStack(spacing: 4) {
-                                    ProgressView().controlSize(.small)
-                                    Text("\(kDriveFreshness.checkedCount)/\(max(1, kDriveFreshness.totalToCheck))")
-                                        .font(.caption.monospacedDigit())
-                                }
-                            } else {
-                                KDriveStatusIcon(baseSize: 20)
-                            }
-                        }
-                        .accessibilityLabel(kDriveFreshness.isCheckingAll
-                            ? L("Arrêter la vérification kDrive", "Stop kDrive check")
-                            : L("Vérifier si kDrive est à jour avec la source", "Check if kDrive is up to date with source"))
-                    }
-                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
                         Picker(
@@ -282,8 +264,24 @@ struct FollowingView: View {
                     .accessibilityLabel(L("Ajouter un compte \(nomPlateforme)", "Add \(nomPlateforme) account"))
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L("Fermer", "Close")) { dismiss() }
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel(L("Fermer", "Close"))
                 }
+            }
+            .confirmationDialog(
+                L("Lancer la chaîne automatique ?", "Start automatic chain?"),
+                isPresented: $confirmBatchChain,
+                titleVisibility: .visible
+            ) {
+                Button(L("Lancer (\(selectionVisible.count))", "Start (\(selectionVisible.count))")) {
+                    lancerChaineSelection()
+                }
+                Button(L("Annuler", "Cancel"), role: .cancel) { }
+            } message: {
+                Text(L("Pour chaque compte sélectionné : téléchargement des nouveaux médias, envoi automatique sur kDrive puis suppression locale, l’un après l’autre.",
+                       "For each selected account: downloads new media, uploads to kDrive, then deletes locally, one after another."))
             }
             .alert(
                 L("Modifier le suivi \(nomPlateforme)", "Edit \(nomPlateforme) follow"),
@@ -593,41 +591,206 @@ struct FollowingView: View {
     }
 
     private var barreSelection: some View {
+        let visibles = nomsAffiches(nomsPlateforme, plateforme: plateforme)
         let actifs = selectionVisible
-        return HStack(spacing: DS.space(3)) {
-            Button {
-                marquerSelection(true)
-            } label: {
-                Label(L("Marquer", "Mark"), systemImage: "checkmark.circle")
+        let allSelected = !visibles.isEmpty && actifs.count == visibles.count
+
+        return VStack(spacing: DS.space(3)) {
+            HStack(spacing: DS.space(2)) {
+                Text(actifs.isEmpty
+                     ? L("Sélectionner des comptes", "Select accounts")
+                     : L("\(actifs.count) sélectionné(s)", "\(actifs.count) selected"))
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(actifs.isEmpty ? DS.onSurfaceMuted : DS.accentEmphasis)
+
+                Spacer(minLength: 4)
+
+                if !visibles.isEmpty {
+                    Button(allSelected ? L("Aucun", "None") : L("Tout", "All")) {
+                        if allSelected {
+                            selection.subtract(visibles)
+                        } else {
+                            selection.formUnion(visibles)
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DS.onSurface)
+                    .padding(.horizontal, DS.space(2))
+                    .padding(.vertical, 6)
+                    .background(DS.surface, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+
+                Button(L("Terminé", "Done")) {
+                    editMode = .inactive
+                    selection.removeAll()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.accentEmphasis)
+                .buttonStyle(.plain)
             }
-            .disabled(actifs.isEmpty)
 
-            Button {
-                marquerSelection(false)
-            } label: {
-                Label(L("Retirer", "Unmark"), systemImage: "circle")
+            if batch.isRunning {
+                HStack(spacing: DS.space(2)) {
+                    ProgressView().controlSize(.small)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(batch.progressLabel.isEmpty ? L("En cours…", "Running…") : batch.progressLabel)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(DS.onSurface)
+                            .lineLimit(1)
+                        Text("\(batch.completedCount)/\(max(1, batch.totalCount))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(DS.onSurfaceMuted)
+                    }
+                    Spacer(minLength: 4)
+                    Button(role: .destructive) {
+                        batch.stop(model: model)
+                    } label: {
+                        Text(L("Arrêter", "Stop"))
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, DS.space(3))
+                            .padding(.vertical, 6)
+                            .background(DS.error.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, DS.space(3))
+                .padding(.vertical, DS.space(2))
+                .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radiusM, style: .continuous))
+            } else if kDriveConfigured {
+                Button {
+                    confirmBatchChain = true
+                } label: {
+                    HStack(spacing: DS.space(2)) {
+                        Image(systemName: "arrow.triangle.2.circlepath.icloud")
+                        Text(actifs.isEmpty
+                             ? L("Télécharger → kDrive (auto)", "Download → kDrive (auto)")
+                             : L("Télécharger → kDrive (\(actifs.count))", "Download → kDrive (\(actifs.count))"))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(DSPrimaryButtonStyle())
+                .disabled(actifs.isEmpty || model.running)
             }
-            .disabled(actifs.isEmpty)
 
-            Button(role: .destructive) {
-                supprimerSelection()
-            } label: {
-                Label(L("Supprimer", "Delete"), systemImage: "trash")
-            }
-            .disabled(actifs.isEmpty)
+            HStack(spacing: DS.space(2)) {
+                selectionActionTile(
+                    title: L("Marquer", "Mark"),
+                    systemImage: "checkmark.circle",
+                    tint: DS.onSurface,
+                    disabled: actifs.isEmpty
+                ) {
+                    marquerSelection(true)
+                }
 
-            Spacer(minLength: 0)
+                selectionActionTile(
+                    title: L("Retirer", "Unmark"),
+                    systemImage: "circle",
+                    tint: DS.onSurface,
+                    disabled: actifs.isEmpty
+                ) {
+                    marquerSelection(false)
+                }
 
-            Button(L("Terminé", "Done")) {
-                editMode = .inactive
-                selection.removeAll()
+                selectionActionTile(
+                    title: L("Supprimer", "Delete"),
+                    systemImage: "trash",
+                    tint: DS.error,
+                    disabled: actifs.isEmpty
+                ) {
+                    supprimerSelection()
+                }
             }
         }
-        .font(.footnote)
-        .buttonStyle(.borderless)
+        .padding(DS.space(3))
+        .background(DS.surfaceElevated, in: RoundedRectangle(cornerRadius: DS.radiusL, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.radiusL, style: .continuous)
+                .stroke(DS.separator.opacity(0.6), lineWidth: 0.75)
+        )
+        .shadow(color: DS.shadowColor.opacity(DS.shadowOpacity), radius: DS.shadowRadius, y: DS.shadowY)
+        .padding(.horizontal, DS.space(3))
+        .padding(.bottom, DS.space(2))
+    }
+
+    private func selectionActionTile(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.body.weight(.medium))
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(disabled ? DS.onSurfaceMuted : tint)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radiusM, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: DS.radiusM, style: .continuous))
+        }
+        .buttonStyle(DSPressableButtonStyle())
+        .disabled(disabled)
+    }
+
+    private var barreProgressionChaine: some View {
+        HStack(spacing: DS.space(2)) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(batch.progressLabel.isEmpty ? L("Chaîne automatique en cours…", "Auto chain running…") : batch.progressLabel)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(DS.onSurface)
+                    .lineLimit(1)
+                Text(L("\(batch.completedCount) / \(max(1, batch.totalCount)) compte(s)",
+                       "\(batch.completedCount) / \(max(1, batch.totalCount)) account(s)"))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DS.onSurfaceMuted)
+            }
+            Spacer(minLength: 4)
+            Button(role: .destructive) {
+                batch.stop(model: model)
+            } label: {
+                Text(L("Arrêter", "Stop"))
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, DS.space(3))
+                    .padding(.vertical, 6)
+                    .background(DS.error.opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
         .padding(.horizontal, DS.space(4))
-        .padding(.vertical, DS.space(2))
-        .background(.bar)
+        .padding(.vertical, DS.space(3))
+        .background(DS.surfaceElevated, in: RoundedRectangle(cornerRadius: DS.radiusL, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.radiusL, style: .continuous)
+                .stroke(DS.separator.opacity(0.6), lineWidth: 0.75)
+        )
+        .shadow(color: DS.shadowColor.opacity(DS.shadowOpacity), radius: DS.shadowRadius, y: DS.shadowY)
+        .padding(.horizontal, DS.space(3))
+        .padding(.bottom, DS.space(2))
+    }
+
+    private func lancerChaineSelection() {
+        let visibles = nomsAffiches(nomsPlateforme, plateforme: plateforme)
+        let actifs = selectionVisible
+        let ordonnes = visibles.filter { actifs.contains($0) }
+        let collections = ordonnes.map { collectionPourSuivi($0, plateforme: plateforme) }
+        guard !collections.isEmpty, kDriveConfigured, !batch.isRunning, !model.running else { return }
+        editMode = .inactive
+        selection.removeAll()
+        batch.startDownloadUploadAndDelete(
+            collections: collections,
+            model: model,
+            token: kDriveToken,
+            driveId: kDriveId,
+            parentDirectoryId: kDriveDirectoryId
+        )
     }
 
     /// Marque ou retire la coche des comptes visibles sélectionnés sans les lancer.
@@ -998,27 +1161,6 @@ struct FollowingView: View {
         let collection = collectionPourSuivi(pseudo, plateforme: plateforme)
         kDriveFreshness.startSingleCheck(
             collection: collection,
-            model: model,
-            token: kDriveToken,
-            driveId: kDriveId,
-            directoryId: kDriveDirectoryId
-        )
-    }
-
-    private func verifierFraicheurPlateforme() {
-        let noms: [String]
-        switch plateforme {
-        case .reddit:
-            noms = friends ?? SuiviStore.pseudosConnus(plateforme: .reddit)
-        case .x:
-            noms = xFriends
-        case .tiktok:
-            noms = tikTokFriends
-        }
-        let cibles = noms.map { collectionPourSuivi($0, plateforme: plateforme) }
-        guard !cibles.isEmpty else { return }
-        kDriveFreshness.checkAll(
-            collections: cibles,
             model: model,
             token: kDriveToken,
             driveId: kDriveId,

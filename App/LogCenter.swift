@@ -282,59 +282,33 @@ private struct LogEntryRow: View, Equatable {
     let compact: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: DS.space(2)) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(entry.level.tint)
-                .frame(width: 3)
-                .padding(.vertical, 2)
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: compact ? 3 : 5) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(entry.level.tint)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: compact ? 2 : DS.space(1)) {
-                HStack(spacing: DS.space(2)) {
-                    HStack(spacing: 4) {
-                        Image(systemName: entry.level.icon)
-                            .font(.caption2.weight(.semibold))
-                        Text(entry.level.label)
-                            .font(DS.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(entry.level.tint)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(entry.level.tint.opacity(0.12), in: Capsule())
+                Text(entry.level.label)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(entry.level == .info ? DS.onSurfaceMuted : entry.level.tint)
 
-                    Spacer(minLength: DS.space(2))
+                Spacer(minLength: DS.space(2))
 
-                    Text(LogTimestampFormatter.string(for: entry.date))
-                        .font(DS.monoCaption)
-                        .foregroundStyle(DS.onSurfaceMuted)
-                }
-
-                Text(entry.message)
-                    .font(compact ? .caption : .footnote)
-                    .foregroundStyle(DS.onSurface)
-                    .lineSpacing(compact ? 1 : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                Text(LogTimestampFormatter.string(for: entry.date))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DS.onSurfaceMuted)
             }
+
+            Text(entry.message)
+                .font(compact ? .caption : .subheadline)
+                .foregroundStyle(DS.onSurface)
+                .lineSpacing(compact ? 1 : 2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
         }
-        .padding(.horizontal, DS.space(3))
-        .padding(.vertical, compact ? DS.space(2) : DS.space(3))
+        .padding(.vertical, compact ? 4 : 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            entry.level == .erreur
-                ? DS.calmRose.opacity(0.08)
-                : DS.surface,
-            in: RoundedRectangle(cornerRadius: DS.radiusM)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.radiusM)
-                .stroke(
-                    entry.level == .erreur
-                        ? DS.calmRose.opacity(0.28)
-                        : DS.separator.opacity(0.55),
-                    lineWidth: 0.75
-                )
-        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(entry.level.label), \(LogTimestampFormatter.string(for: entry.date)) : \(entry.message)")
     }
@@ -364,8 +338,7 @@ struct LogsView: View {
         return NavigationStack {
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
-                    filterHeader(counts: counts, visibleCount: visible.count, proxy: proxy, visible: visible)
-                    Divider().overlay(DS.separator)
+                    filterHeader(counts: counts, visibleCount: visible.count)
 
                     if visible.isEmpty {
                         emptyState
@@ -391,7 +364,7 @@ struct LogsView: View {
                                         Button {
                                             level = nil
                                         } label: {
-                                            Label(L("Afficher tous les niveaux", "Show all levels"), systemImage: "line.3.horizontal.decrease.circle")
+                                            Label(L("Afficher tout", "Show all"), systemImage: "line.3.horizontal.decrease.circle")
                                         }
                                     } else {
                                         Button {
@@ -401,12 +374,11 @@ struct LogsView: View {
                                         }
                                     }
                                 }
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
+                                .listRowBackground(entry.level == .erreur ? DS.calmRose.opacity(0.06) : DS.background)
                                 .listRowInsets(EdgeInsets(
-                                    top: compactMode ? 3 : 5,
+                                    top: compactMode ? 2 : 4,
                                     leading: DS.space(4),
-                                    bottom: compactMode ? 3 : 5,
+                                    bottom: compactMode ? 2 : 4,
                                     trailing: DS.space(4)
                                 ))
                                 .id(entry.id)
@@ -447,7 +419,7 @@ struct LogsView: View {
                     }
                 }
             }
-            .searchable(text: $search, prompt: L("Filtrer le journal…", "Filter logs…"))
+            .searchable(text: $search, prompt: L("Rechercher…", "Search…"))
             .navigationTitle(L("Journal de bord", "Logs"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -478,53 +450,43 @@ struct LogsView: View {
                     Menu {
                         Button {
                             logs.copyToPasteboard(level: level, search: search)
-                            showCopiedFeedback(L("Vue copiée", "View copied"))
+                            showCopiedFeedback(L("Copié", "Copied"))
                         } label: {
-                            Label(L("Copier la vue filtrée", "Copy filtered view"), systemImage: "doc.on.doc")
+                            Label(L("Copier la vue", "Copy view"), systemImage: "doc.on.doc")
                         }
                         .disabled(visible.isEmpty)
-                        Button {
-                            logs.copyToPasteboard(level: .erreur)
-                            showCopiedFeedback(L("Erreurs copiées", "Errors copied"))
-                        } label: {
-                            Label(L("Copier les erreurs (\(logs.errorCount))", "Copy errors (\(logs.errorCount))"), systemImage: "exclamationmark.triangle")
+                        if logs.errorCount > 0 {
+                            Button {
+                                logs.copyToPasteboard(level: .erreur)
+                                showCopiedFeedback(L("Erreurs copiées", "Errors copied"))
+                            } label: {
+                                Label(L("Copier les erreurs (\(logs.errorCount))", "Copy errors (\(logs.errorCount))"), systemImage: "exclamationmark.triangle")
+                            }
                         }
-                        .disabled(logs.errorCount == 0)
-                        Button {
-                            logs.copyToPasteboard()
-                            showCopiedFeedback(L("Journal complet copié", "Full log copied"))
-                        } label: {
-                            Label(L("Copier tout", "Copy everything"), systemImage: "doc.on.doc.fill")
-                        }
-                        .disabled(logs.entries.isEmpty)
-
                         Divider()
-
                         Button {
                             exportURL = logs.exportFile(level: level, search: search)
                         } label: {
-                            Label(L("Exporter la vue filtrée (.txt)", "Export filtered view (.txt)"), systemImage: "square.and.arrow.up")
+                            Label(L("Exporter (.txt)", "Export (.txt)"), systemImage: "square.and.arrow.up")
                         }
                         .disabled(visible.isEmpty)
-                        Button {
-                            exportURL = logs.exportFile(level: .erreur)
-                        } label: {
-                            Label(L("Exporter les erreurs (.txt)", "Export errors (.txt)"), systemImage: "exclamationmark.triangle")
+                        if logs.errorCount > 0 {
+                            Button {
+                                exportURL = logs.exportFile(level: .erreur)
+                            } label: {
+                                Label(L("Exporter les erreurs (.txt)", "Export errors (.txt)"), systemImage: "exclamationmark.triangle")
+                            }
                         }
-                        .disabled(logs.errorCount == 0)
-                        Button {
-                            exportURL = logs.exportFile()
-                        } label: {
-                            Label(L("Exporter tout (.txt)", "Export everything (.txt)"), systemImage: "doc.badge.arrow.up")
-                        }
-                        .disabled(logs.entries.isEmpty)
                     } label: {
                         Image(systemName: copiedFeedback != nil ? "checkmark" : "square.and.arrow.up")
                     }
                     .accessibilityLabel(L("Partager ou copier les logs", "Share or copy logs"))
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L("Fermer", "Close")) { dismiss() }
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel(L("Fermer", "Close"))
                 }
             }
             .onAppear {
@@ -547,108 +509,49 @@ struct LogsView: View {
     }
 
     @ViewBuilder
-    private func filterHeader(
-        counts: LogLevelCounts,
-        visibleCount: Int,
-        proxy: ScrollViewProxy,
-        visible: [LogEntry]
-    ) -> some View {
-        VStack(spacing: DS.space(2)) {
+    private func filterHeader(counts: LogLevelCounts, visibleCount: Int) -> some View {
+        VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.space(2)) {
-                    filterChip(
+                    filterPill(
                         title: L("Tout", "All"),
-                        icon: "tray.full.fill",
-                        count: counts.total,
+                        count: nil,
                         tint: DS.accent,
-                        selected: level == nil,
-                        highlightBadge: false
+                        selected: level == nil
                     ) { level = nil }
 
                     ForEach(LogLevel.allCases) { item in
                         let itemCount = counts.count(for: item)
-                        filterChip(
+                        filterPill(
                             title: item.label,
-                            icon: item.icon,
-                            count: itemCount,
-                            tint: item.tint,
-                            selected: level == item,
-                            highlightBadge: item == .erreur && itemCount > 0
+                            count: item == .erreur && itemCount > 0 ? itemCount : nil,
+                            tint: item == .erreur ? DS.calmRose : DS.accent,
+                            selected: level == item
                         ) { level = (level == item) ? nil : item }
                     }
                 }
                 .padding(.horizontal, DS.space(4))
+                .padding(.vertical, DS.space(2))
             }
 
-            HStack(spacing: DS.space(2)) {
-                Text(hasActiveFilter
-                     ? L("\(visibleCount) / \(logs.entries.count) entrées", "\(visibleCount) / \(logs.entries.count) entries")
-                     : L("\(visibleCount) entrées", "\(visibleCount) entries"))
-                    .font(DS.monoCaption)
-                    .foregroundStyle(DS.onSurfaceMuted)
-
-                Spacer()
-
-                Button {
-                    newestFirst.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: newestFirst ? "arrow.down" : "arrow.up")
-                        Text(newestFirst ? L("Récents", "Newest") : L("Anciens", "Oldest"))
+            if hasActiveFilter {
+                HStack {
+                    Text(L("\(visibleCount) résultat(s)", "\(visibleCount) result(s)"))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(DS.onSurfaceMuted)
+                    Spacer()
+                    Button(L("Effacer", "Clear")) {
+                        level = nil
+                        search = ""
                     }
-                    .font(DS.caption2.weight(.medium))
-                    .foregroundStyle(DS.onSurface)
-                    .padding(.horizontal, DS.space(2))
-                    .padding(.vertical, 4)
-                    .background(DS.surface, in: Capsule())
-                    .overlay(Capsule().stroke(DS.separator.opacity(0.7), lineWidth: 0.75))
+                    .font(.caption2.weight(.semibold))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L("Changer l'ordre chronologique", "Toggle chronological order"))
-                .accessibilityValue(newestFirst ? L("Plus récents en premier", "Newest first") : L("Plus anciens en premier", "Oldest first"))
-
-                Button {
-                    autoFollow.toggle()
-                } label: {
-                    Image(systemName: autoFollow ? "dot.radiowaves.left.and.right" : "pause.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(autoFollow ? DS.accentEmphasis : DS.onSurfaceMuted)
-                        .frame(width: 28, height: 24)
-                        .background(
-                            autoFollow ? DS.accentEmphasis.opacity(0.12) : DS.surface,
-                            in: Capsule()
-                        )
-                        .overlay(Capsule().stroke(DS.separator.opacity(0.7), lineWidth: 0.75))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L("Suivi automatique en direct", "Live auto-follow"))
-                .accessibilityValue(autoFollow ? L("Activé", "On") : L("En pause", "Paused"))
-
-                if let edge = newestFirst ? visible.last : visible.first {
-                    Button {
-                        let anchor: UnitPoint = newestFirst ? .bottom : .top
-                        if reduceMotion {
-                            proxy.scrollTo(edge.id, anchor: anchor)
-                        } else {
-                            withAnimation(DS.micro) { proxy.scrollTo(edge.id, anchor: anchor) }
-                        }
-                    } label: {
-                        Image(systemName: newestFirst ? "arrow.down.to.line" : "arrow.up.to.line")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(DS.onSurfaceMuted)
-                            .frame(width: 28, height: 24)
-                            .background(DS.surface, in: Capsule())
-                            .overlay(Capsule().stroke(DS.separator.opacity(0.7), lineWidth: 0.75))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(newestFirst
-                        ? L("Aller aux entrées les plus anciennes", "Jump to oldest entries")
-                        : L("Aller aux entrées les plus récentes", "Jump to newest entries"))
-                }
+                .padding(.horizontal, DS.space(4))
+                .padding(.bottom, DS.space(2))
             }
-            .padding(.horizontal, DS.space(4))
+
+            Divider().overlay(DS.separator.opacity(0.6))
         }
-        .padding(.vertical, DS.space(2))
         .background(DS.background)
     }
 
@@ -658,9 +561,9 @@ struct LogsView: View {
             ContentUnavailableView {
                 Label(L("Aucune entrée", "No matching entries"), systemImage: "magnifyingglass")
             } description: {
-                Text(L("Aucune ligne ne correspond au filtre ou à la recherche en cours.", "No log entries match the active filter or search query."))
+                Text(L("Aucune ligne ne correspond au filtre en cours.", "No log entries match the active filter."))
             } actions: {
-                Button(L("Réinitialiser les filtres", "Reset filters")) {
+                Button(L("Réinitialiser", "Reset")) {
                     level = nil
                     search = ""
                 }
@@ -672,7 +575,7 @@ struct LogsView: View {
             ContentUnavailableView {
                 Label(L("Journal vide", "No logs yet"), systemImage: "doc.text")
             } description: {
-                Text(L("Les événements réseau, kDrive et erreurs apparaîtront ici automatiquement.", "Network, kDrive, and error events will appear here automatically."))
+                Text(L("Les événements apparaîtront ici automatiquement.", "Events will appear here automatically."))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DS.background)
@@ -696,53 +599,30 @@ struct LogsView: View {
         }
     }
 
-    private func filterChip(
+    private func filterPill(
         title: String,
-        icon: String,
-        count: Int,
+        count: Int?,
         tint: Color,
         selected: Bool,
-        highlightBadge: Bool,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(selected ? DS.onAccent : tint)
-
+            HStack(spacing: 5) {
                 Text(title)
-                    .font(DS.caption)
-                    .foregroundStyle(selected ? DS.onAccent : DS.onSurface)
-
-                Text("\(count)")
-                    .font(DS.caption2.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(selected ? DS.onAccent : (highlightBadge ? DS.calmRose : DS.onSurfaceMuted))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        selected
-                            ? DS.onAccent.opacity(0.22)
-                            : (highlightBadge ? DS.calmRose.opacity(0.14) : DS.background),
-                        in: Capsule()
-                    )
+                    .font(.footnote.weight(selected ? .semibold : .medium))
+                if let count {
+                    Text("\(count)")
+                        .font(.caption2.monospacedDigit().weight(.bold))
+                        .foregroundStyle(selected ? DS.onAccent : DS.calmRose)
+                }
             }
+            .foregroundStyle(selected ? DS.onAccent : DS.onSurface)
             .padding(.horizontal, DS.space(3))
-            .padding(.vertical, DS.space(1))
             .frame(minHeight: 34)
             .background(selected ? tint : DS.surface, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(
-                        selected
-                            ? tint
-                            : (highlightBadge ? DS.calmRose.opacity(0.4) : DS.separator.opacity(0.7)),
-                        lineWidth: 0.75
-                    )
-            )
         }
         .buttonStyle(DSPressableButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel("\(title), \(count)")
+        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
     }
 }

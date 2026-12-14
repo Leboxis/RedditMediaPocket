@@ -92,7 +92,7 @@ struct LibraryView: View {
                     Button {
                         kDriveStatusPresented = true
                     } label: {
-                        KDriveStatusIcon(baseSize: 20, statusDotColor: kDriveStatusDotColor)
+                        KDriveStatusIcon(baseSize: 26, statusDotColor: kDriveStatusDotColor)
                     }
                     .accessibilityLabel(L("État kDrive des collections", "kDrive collections status"))
                 }

@@ -894,16 +894,6 @@ struct KDriveSettingsDetailView: View {
                 Text(L("Le token et l’ID restent enregistrés localement sur cet appareil. Le dossier choisi ici sert de destination aux envois depuis la Bibliothèque : un sous-dossier par collection y est créé automatiquement.", "The token and ID remain stored locally on this device. The folder chosen here is the destination for uploads from the Library: a subfolder per collection is created inside it automatically."))
             }
 
-            Section {
-                KDrivePacingToggle()
-                KDrivePacingLimitSlider()
-                KDriveConcurrentUploadsPicker()
-            } header: {
-                Text(L("Cadence d'upload", "Upload pacing"))
-            } footer: {
-                Text(L("Espace les requêtes jusqu’au plafond choisi (\(KDriveUploadPolicy.minPacingLimitPerMinute) à \(KDriveUploadPolicy.maxPacingLimitPerMinute) req/min ; limite officielle Infomaniak : \(KDriveRateLimitCenter.officialLimitPerMinute)/min) pour limiter les erreurs 429.", "Spaces requests up to the chosen cap (\(KDriveUploadPolicy.minPacingLimitPerMinute)–\(KDriveUploadPolicy.maxPacingLimitPerMinute) req/min; Infomaniak's official limit: \(KDriveRateLimitCenter.officialLimitPerMinute)/min) to avoid 429 errors."))
-            }
-
             if configured || directoryId != "1" || !directoryName.isEmpty {
                 Section {
                     Button(role: .destructive) {

@@ -197,17 +197,6 @@ private struct DownloadSettings: View {
                         ),
                         tap: { Task { await sessions.synchroniser() } },
                         menuItems: cloudflareSessionsMenuItems)
-                    NavigationLink {
-                        ServerSettingsView()
-                    } label: {
-                        SettingsRow(
-                            symbol: "server.rack",
-                            tint: DS.onSurfaceMuted,
-                            title: L("Serveur", "Server"),
-                            status: ConfigurationAPI.baseURL.host ?? ConfigurationAPI.baseURL.absoluteString,
-                            tap: nil,
-                            showsChevron: true)
-                    }
                 } header: {
                     HStack {
                         Text("Cloudflare")

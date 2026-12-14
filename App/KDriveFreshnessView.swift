@@ -1201,20 +1201,18 @@ private struct KDriveCloudCheckShape: Shape {
         }
 
         var path = Path()
-        // Contour nuage équilibré (viewBox 24×24)
-        path.move(to: pt(6.5, 18.0))
-        path.addCurve(to: pt(3.0, 14.5), control1: pt(4.5, 18.0), control2: pt(3.0, 16.5))
-        path.addCurve(to: pt(6.2, 11.1), control1: pt(3.0, 12.7), control2: pt(4.4, 11.3))
-        path.addCurve(to: pt(12.2, 6.0), control1: pt(6.8, 8.1), control2: pt(9.2, 6.0))
-        path.addCurve(to: pt(17.8, 10.6), control1: pt(15.2, 6.0), control2: pt(17.6, 8.0))
-        path.addCurve(to: pt(21.0, 14.3), control1: pt(19.7, 10.9), control2: pt(21.0, 12.4))
-        path.addCurve(to: pt(17.4, 18.0), control1: pt(21.0, 16.4), control2: pt(19.4, 18.0))
+        path.move(to: pt(6.0, 19.2))
+        path.addCurve(to: pt(1.8, 15.0), control1: pt(3.6, 19.2), control2: pt(1.8, 17.4))
+        path.addCurve(to: pt(5.6, 10.9), control1: pt(1.8, 12.8), control2: pt(3.5, 11.2))
+        path.addCurve(to: pt(12.2, 4.8), control1: pt(6.3, 7.3), control2: pt(9.0, 4.8))
+        path.addCurve(to: pt(18.6, 10.3), control1: pt(15.6, 4.8), control2: pt(18.3, 7.2))
+        path.addCurve(to: pt(22.2, 14.8), control1: pt(20.7, 10.7), control2: pt(22.2, 12.5))
+        path.addCurve(to: pt(18.0, 19.2), control1: pt(22.2, 17.3), control2: pt(20.3, 19.2))
         path.closeSubpath()
 
-        // Coche de vérification centrée dans le nuage
-        path.move(to: pt(9.0, 13.4))
-        path.addLine(to: pt(11.2, 15.5))
-        path.addLine(to: pt(15.4, 11.1))
+        path.move(to: pt(8.6, 13.7))
+        path.addLine(to: pt(11.1, 16.1))
+        path.addLine(to: pt(15.9, 10.9))
         return path
     }
 }
