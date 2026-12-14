@@ -4,6 +4,35 @@ Chaque version livrée figure ici, la plus récente en premier. Les notes de la
 version à venir vivent dans `RELEASE_NOTES.md`, que la CI utilise comme
 description de release.
 
+## Suivis : vérification, aperçu, recherche et sélection
+
+- **Ajout par lot et vérification du compte.** Une feuille remplace l'alerte
+  d'un seul pseudo : plusieurs comptes par ligne ou séparés par des virgules,
+  avec un bilan « ajoutés / déjà suivis / refusés ». Quand la session est
+  ouverte, chaque compte X est résolu par `UserByScreenName`
+  (`XTwitterAccount.parse`) et chaque compte TikTok par sa page profil : un
+  compte introuvable, suspendu ou protégé est refusé avec son message, et le
+  pseudo est retenu tel que la plateforme l'écrit. Sans session, seul le format
+  est contrôlé et l'interface le dit.
+- **Comptes Reddit ajoutés à la main.** Un compte absent de la liste d'amis
+  peut être suivi : il est mémorisé à part (`following.reddit.manuels`), fusionné
+  à chaque lecture de la liste distante (`SuiviStore.enregistrerListeDistante`)
+  et synchronisé avec le serveur (`suivisManuelsReddit`). Le bouton `+` existait
+  seulement pour X et TikTok.
+- **Aperçu des comptes X et TikTok.** Toucher un compte ouvre ses médias récents
+  (`FollowingPostsPreview`) au lieu de ne proposer que le téléchargement :
+  première page du fil `/media` pour X, publications du profil ou première page
+  `item_list` pour TikTok. Rien n'entre dans la collection avant le bouton de
+  téléchargement.
+- **Recherche, filtre, tri et compteur.** Recherche sur le pseudo (casse et
+  accents ignorés), filtres « sans la coche », « jamais lancés » et « absents de
+  kDrive », ordre « Téléchargés récemment », et une ligne de comptage sous le
+  sélecteur de plateforme. Toute cette logique est dans `MediaCore`
+  (`FollowingQuery`, `FollowingSortOrder`) et couverte par des tests.
+- **Sélection multiple.** Un mode sélection marque, retire la coche ou supprime
+  plusieurs comptes d'un geste. Le téléchargement reste ligne par ligne : le
+  parcours ne traite qu'une source à la fois.
+
 ## Sécurité des secrets, sessions isolées et tests du serveur
 
 - **Le token kDrive quitte les réglages.** Il est désormais gardé dans le

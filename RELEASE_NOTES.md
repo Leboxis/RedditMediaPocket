@@ -1,12 +1,24 @@
-Tests deux fois plus rapides, sans simulateur.
+Suivis : ajout par lot vérifié, aperçu X et TikTok, recherche et sélection.
 
-- **Les tests de l'app rejoignent la logique partagée.** `UserCollection`, le
-  modèle de journal et ses filtres vivent désormais dans `MediaCore`, où ils se
-  testent par `swift test` sans simulateur. La teinte d'une pastille kDrive
-  passe par un triage (`neutral`, `sage`, `amber`, `rose`) testé lui aussi.
-- **Plus de job de test sur simulateur.** Il coûtait six à neuf minutes par run
-  pour huit tests ; la publication attend toujours les tests, mais ceux de
-  `MediaCore` et du Worker, plus la compilation iPhone.
-- **Couverture assumée.** Trois tests propres au centre de fraîcheur kDrive
-  (mutation `@Observable`, cache de dossiers, doublons de casse) disparaissent
-  avec le job qui les portait ; leur logique reste exercée indirectement.
+- **Ajouter plusieurs comptes d'un coup.** La feuille d'ajout accepte un pseudo
+  par ligne ou plusieurs séparés par des virgules, et rend un bilan : ajoutés,
+  déjà suivis, refusés. Les refusés restent dans le champ avec le message exact
+  de la plateforme.
+- **Comptes vérifiés à l'ajout.** Avec la session ouverte, X résout chaque
+  compte par `UserByScreenName` et TikTok par sa page profil : un compte
+  introuvable, suspendu ou protégé est refusé au lieu d'être enregistré, et le
+  pseudo garde la casse de la plateforme. Sans session, seul le format est
+  contrôlé, et l'interface l'annonce.
+- **Comptes Reddit ajoutés à la main.** Un compte absent de la liste d'amis
+  reste suivi après rechargement et après réinstallation : il est mémorisé à
+  part et synchronisé avec le serveur.
+- **Aperçu des comptes X et TikTok.** Toucher un compte montre ses médias
+  récents avant tout téléchargement, comme pour Reddit.
+- **Recherche, filtres et tri.** Recherche sans distinction de casse ni
+  d'accent, filtres « sans la coche », « jamais lancés », « absents de kDrive »,
+  ordre « Téléchargés récemment » et compteur de comptes affichés.
+- **Sélection multiple.** Marquer, retirer la coche ou supprimer plusieurs
+  comptes d'un geste.
+
+Les filtres et le tri sont couverts par `swift test` ; la vérification en ligne
+et l'aperçu X/TikTok demandent un essai sur iPhone, sessions ouvertes.

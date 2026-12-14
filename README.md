@@ -5,7 +5,7 @@ Application SwiftUI en français et en anglais, destinée à LiveContainer (iOS 
 ## Sommaire
 
 - [Liens et sélections](#liens-et-sélections) · [Filtres](#filtres-de-téléchargement) · [Espace disque](#espace-disque) · [Galerie](#galerie--recherche-et-tri)
-- [Serveur, clé API et secrets](#serveur-clé-api-et-secrets) · [Sessions synchronisées](#sessions-synchronisées-cloudflare)
+- [Écran Suivis](#écran-suivis--vérification-aperçu-recherche-et-sélection) · [Serveur, clé API et secrets](#serveur-clé-api-et-secrets) · [Sessions synchronisées](#sessions-synchronisées-cloudflare)
 - [Sources : X](#médias-dun-compte-x-tw) · [Instagram](#médias-dun-compte-instagram-ig) · [TikTok](#médias-tiktok-tt-vidéos-isolées-et-sauvegardés-du-compte-ts)
 - [Compilation et publication](#créer-le-dépôt-et-lancer-la-compilation) · [Développement](#développement-et-validation)
 - [Contribuer](CONTRIBUTING.md) · [Journal des versions](CHANGELOG.md) · [Points restants](docs/ameliorations-restantes.md)
@@ -184,6 +184,22 @@ Le bouton **Réessayer** redemande l'adresse directe du média avec ses en-tête
 ## Test de santé des sources
 
 Réglages → Diagnostic → Test de santé des sources interroge chaque source configurée avec une requête légère et dit ce qui marche : flux public Reddit, jeton temporaire RedGifs, sessions Reddit / X / TikTok, API web Instagram, site X-Fetish. Un refus affiche le message exact du serveur au lieu d'un « aucun média » silencieux ; une session absente est signalée comme telle, sans erreur. Les sondes sont anonymes : aucun identifiant n'est envoyé.
+
+## Écran Suivis : vérification, aperçu, recherche et sélection
+
+Le bouton **+** existe sur les trois plateformes. La feuille d'ajout accepte **plusieurs comptes d'un coup** — un par ligne, ou séparés par des virgules — et rend un bilan : ajoutés, déjà suivis, refusés. Les saisies refusées restent dans le champ avec le message exact de la plateforme, pour être corrigées sans tout ressaisir.
+
+**Vérification à l'ajout.** Quand la session de la plateforme est ouverte, chaque compte est résolu avant d'être enregistré : X par `UserByScreenName` (`XTwitterAccount.parse`), TikTok par la page profil (`TikTokWeb.parseProfile`). Un compte introuvable, suspendu ou protégé est refusé avec son message, et le pseudo est retenu tel que la plateforme l'écrit (`NASA` reste `NASA`). Sans session, seul le format est contrôlé et la feuille l'annonce. Reddit fait exception : sa liste vient de Reddit, un ajout manuel n'est validé que sur la forme.
+
+**Comptes Reddit ajoutés à la main.** Un compte Reddit absent de la liste d'amis peut être suivi quand même. Il est gardé dans `following.reddit.manuels`, fusionné à chaque lecture de la liste d'amis (`SuiviStore.enregistrerListeDistante`) et synchronisé avec le serveur (`suivisManuelsReddit`) : ni un rechargement ni une réinstallation ne l'effacent. Le supprimer le retire des deux listes.
+
+**Aperçu des comptes X et TikTok.** Toucher un compte ouvre ses médias récents (`FollowingPostsPreview`) : première page du fil `/media` pour X, publications du profil ou première page `item_list` pour TikTok. Rien n'est écrit dans la collection ; toucher une vignette télécharge le média dans un fichier temporaire, comme pour Reddit.
+
+**Recherche, filtre, tri et compteur.** Le champ de recherche porte sur le pseudo, sans distinction de casse ni d'accent. Le menu de la barre propose trois filtres — sans la coche « déjà téléchargé », jamais lancés, absents de kDrive — et un troisième ordre, « Téléchargés récemment », qui place en tête le dernier téléchargement le plus récent et ferme la liste par les comptes jamais lancés. Sous le sélecteur de plateforme, une ligne donne le nombre de comptes et, quand un filtre masque des lignes, combien sont affichées.
+
+**Sélection multiple.** Le bouton de sélection passe la liste en mode édition : toucher des lignes les sélectionne, puis la barre du bas marque la coche, la retire ou supprime les comptes retenus. Le téléchargement reste ligne par ligne : `Downloader.start` ne traite qu'une source à la fois.
+
+Vérification : `swift test` couvre le tri (`FollowingSortTests`), le filtre et la recherche (`FollowingQueryTests`), l'ajout par lot et la provenance Reddit (`SuiviAjoutTests`), la lecture du compte X (`XTwitterAccountTests`) et l'aperçu (`FollowingPreviewTests`). La vérification en ligne et l'aperçu X/TikTok demandent un essai sur iPhone, sessions ouvertes.
 
 ## Optimisations de la galerie et des aperçus
 
