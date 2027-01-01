@@ -473,18 +473,14 @@ struct LogsView: View {
                         }
                         Divider()
                         Button {
-                            if let url = logs.exportFile(level: level, search: search) {
-                                exportSelection = ExportSelection(files: [url])
-                            }
+                            exportSelection = ExportSelection(files: [logs.exportFile(level: level, search: search)])
                         } label: {
                             Label(L("Exporter (.txt)", "Export (.txt)"), systemImage: "square.and.arrow.up")
                         }
                         .disabled(visible.isEmpty)
                         if logs.errorCount > 0 {
                             Button {
-                                if let url = logs.exportFile(level: .erreur) {
-                                    exportSelection = ExportSelection(files: [url])
-                                }
+                                exportSelection = ExportSelection(files: [logs.exportFile(level: .erreur)])
                             } label: {
                                 Label(L("Exporter les erreurs (.txt)", "Export errors (.txt)"), systemImage: "exclamationmark.triangle")
                             }
