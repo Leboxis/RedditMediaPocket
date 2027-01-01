@@ -269,8 +269,7 @@ import MediaCore
                 }
               }
             } catch (e) {}
-            var rawFetch = window.fetch;
-            var r = await rawFetch(target, { method: 'GET', credentials: 'include',
+            var r = await origFetch.call(window, target, { method: 'GET', credentials: 'include',
                                              headers: { 'Accept': 'application/json, text/plain, */*' } });
             status = r.status;
             text = await r.text();
@@ -290,7 +289,7 @@ import MediaCore
         // requete media sans segment demande ni cookies `.tiktok.com`
         // (`Sec-Fetch-Dest: empty` sinon, HTTP 403 garanti).
         var attempt = function(withCredentials) {
-          fetch(url, { method: 'GET', credentials: withCredentials ? 'include' : 'omit',
+          origFetch.call(window, url, { method: 'GET', credentials: withCredentials ? 'include' : 'omit',
                        headers: { 'Range': 'bytes=0-' } }).then(function(r) {
             if (!r.ok) {
               if (withCredentials) return attempt(false);
@@ -714,7 +713,7 @@ import MediaCore
         // `account()` (route `passport`), seul juge.
         for raw in links {
             let absolute = raw.hasPrefix("http") ? raw : "https://www.tiktok.com" + raw
-            guard let url = URL(string: absolute), url.host?.hasSuffix("tiktok.com") == true else { continue }
+            guard let url = URL(string: absolute), TikTokCookiePolicy.allows(url) else { continue }
             // `tiktok.com/saved` (et variantes) redirige vers `/404` : charger
             // cette page ne peut livrer aucun fil. Le profil du compte est le
             // seul point d'entrée réellement servi par le site.

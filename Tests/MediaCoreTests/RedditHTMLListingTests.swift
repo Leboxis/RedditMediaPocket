@@ -56,4 +56,19 @@ final class RedditHTMLListingTests: XCTestCase {
             "https://old.reddit.com/r/pics/new/?limit=100"
         )
     }
+
+    func testThumbnailBeforeTitleAndProtocolRelativeURLs() throws {
+        let html = """
+        <div class="thing t3" data-fullname="t3_ccc333">
+          <a class="thumbnail" data-event-action="title" href="https://i.redd.it/pic.jpg"><img src="//b.thumbs.redditmedia.com/t.jpg"></a>
+          <a class="title may-blank" href="//i.redd.it/pic.jpg">Vrai titre</a>
+          <a class="comments" href="/r/pics/comments/ccc333/vrai_titre/">5 comments</a>
+        </div>
+        """
+        let posts = try RedditHTMLListing.parse(Data(html.utf8))
+        XCTAssertEqual(posts.count, 1)
+        XCTAssertEqual(posts[0].title, "Vrai titre")
+        XCTAssertEqual(MediaExtractor.extract(posts[0].html).map(\.key), ["https://i.redd.it/pic.jpg"])
+        XCTAssertEqual(MediaExtractor.previewImage(posts[0].html)?.absoluteString, "https://b.thumbs.redditmedia.com/t.jpg")
+    }
 }

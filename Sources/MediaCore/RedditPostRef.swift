@@ -145,12 +145,15 @@ public extension RedditPostRef {
             // Post à média unique : `url_overridden_by_dest` porte l'original.
             if let raw = post["url_overridden_by_dest"] as? String,
                let url = URL(string: raw), url.scheme == "https",
-               let host = url.host?.lowercased(),
-               ["i.redd.it", "i.imgur.com", "v.redd.it"].contains(host) {
+               let host = url.host?.lowercased() {
                 if host == "v.redd.it", let id = url.pathComponents.dropFirst().first, !id.isEmpty,
                    let base = URL(string: "https://v.redd.it/\(id)") {
                     media = [.redditVideo(base)]
-                } else if ["jpg", "jpeg", "png", "gif", "webp", "mp4"].contains(url.pathExtension.lowercased()) {
+                } else if (host == "redgifs.com" || host == "www.redgifs.com"),
+                          let id = RedgifsAPI.gifID(raw) {
+                    media = [.redgifs(id)]
+                } else if ["i.redd.it", "i.imgur.com"].contains(host),
+                          ["jpg", "jpeg", "png", "gif", "webp", "mp4"].contains(url.pathExtension.lowercased()) {
                     media = [.direct(QualityPolicy.originalImageURL(url))]
                 }
             }

@@ -4,16 +4,16 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-20",
   "workers_dev": true,
-  // Migrations versionnées : « npm run db:migrate » applique les fichiers de
-  // migrations/ dans l'ordre. « db:init » reste disponible pour une base neuve.
-  "migrations_dir": "migrations",
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "ma-base",
       // Colle ici le database_id renvoyé par la commande :
       //   npx wrangler d1 create ma-base
-      "database_id": "f1fba970-fc45-4b50-b14d-87265774fea2"
+      "database_id": "f1fba970-fc45-4b50-b14d-87265774fea2",
+      // Migrations versionnées : « npm run db:migrate » applique les fichiers de
+      // migrations/ dans l'ordre. « db:init » reste disponible pour une base neuve.
+      "migrations_dir": "migrations"
     }
   ]
 }

@@ -19,6 +19,7 @@ public enum OrderedFallback {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                if DownloadFailurePolicy.isCancellation(error) { throw error }
                 if let networkError = error as? NetworkError, case .limited = networkError { throw error }
                 if DownloadFailurePolicy.isTransient(error) { throw error }
                 lastError = error

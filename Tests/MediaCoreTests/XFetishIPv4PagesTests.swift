@@ -30,7 +30,8 @@ final class XFetishIPv4PagesTests: XCTestCase {
         let truncated = Data("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort".utf8)
         let compressed = Data("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\nnot-html".utf8)
         let malformedChunk = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nab\r\n0\r\n\r\n".utf8)
-        for response in [truncated, compressed, malformedChunk] {
+        let negativeChunk = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-2\r\n0\r\n\r\n".utf8)
+        for response in [truncated, compressed, malformedChunk, negativeChunk] {
             XCTAssertThrowsError(try XFetishIPv4Pages.parseResponse(response, from: url))
         }
     }

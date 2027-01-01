@@ -19,6 +19,8 @@ public enum RatePolicy {
         if host == "tiktok.com" || host.hasSuffix(".tiktok.com")
             || host.hasSuffix(".tiktokcdn.com") || host.hasSuffix(".tiktokcdn-us.com")
             || host.hasSuffix(".tiktokv.com") || host.hasSuffix(".byteoversea.com") { return "TikTok" }
+        if host == "instagram.com" || host.hasSuffix(".instagram.com")
+            || host.hasSuffix(".cdninstagram.com") || host.hasSuffix(".fbcdn.net") { return "Instagram" }
         return host
     }
 

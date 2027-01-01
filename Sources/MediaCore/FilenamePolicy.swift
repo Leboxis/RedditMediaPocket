@@ -48,13 +48,17 @@ public enum FilenamePolicy {
         short = short.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".-")))
         guard !short.isEmpty else {
             let base = postTitle(title, maxUTF8Bytes: maxUTF8Bytes)
-            return base.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".-")))
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".-")))
+            return base.isEmpty ? "post" : base
         }
         let suffix = position.map { " \($0) - \(short)" } ?? " - \(short)"
         let allowedBase = max(1, maxUTF8Bytes - suffix.utf8.count)
         var base = postTitle(title, fallback: short, maxUTF8Bytes: allowedBase)
         base = base.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".-")))
-        if base.isEmpty || base == short { return short }
+        if base.isEmpty || base == short {
+            if let position { return "\(position) - \(short)" }
+            return short
+        }
         if let position {
             return "\(base) \(position) - \(short)"
         }
@@ -69,14 +73,26 @@ public enum FilenamePolicy {
         let file = URL(fileURLWithPath: filename)
         guard ["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "m4v"].contains(file.pathExtension.lowercased()) else { return nil }
         let stem = file.deletingPathExtension().lastPathComponent
-        guard let marker = [" - xfv-", " - xf-"].compactMap({ stem.range(of: $0, options: .backwards) })
-                .max(by: { $0.lowerBound < $1.lowerBound }) else { return nil }
-        let parts = stem[marker.upperBound...].split(separator: "-", omittingEmptySubsequences: false)
+        let prefix: String
+        let rawID: Substring
+        if stem.hasPrefix("xfv-") {
+            prefix = "xfv-"
+            rawID = stem.dropFirst(4)
+        } else if stem.hasPrefix("xf-") {
+            prefix = "xf-"
+            rawID = stem.dropFirst(3)
+        } else if let marker = [" - xfv-", " - xf-"].compactMap({ stem.range(of: $0, options: .backwards) })
+                .max(by: { $0.lowerBound < $1.lowerBound }) {
+            prefix = stem[marker.lowerBound...].hasPrefix(" - xfv-") ? "xfv-" : "xf-"
+            rawID = stem[marker.upperBound...]
+        } else {
+            return nil
+        }
+        let parts = rawID.split(separator: "-", omittingEmptySubsequences: false)
         guard !parts.isEmpty, parts.count <= 2,
               parts.allSatisfy({ part in
                   !part.isEmpty && part.utf8.allSatisfy({ byte in byte >= 48 && byte <= 57 })
               }) else { return nil }
-        let prefix = stem[marker.lowerBound...].hasPrefix(" - xfv-") ? "xfv-" : "xf-"
         return prefix + parts.joined(separator: "-")
     }
 
@@ -312,6 +328,9 @@ public enum FilenamePolicy {
         // de dossier stabilisé évite un dossier par identifiant de vidéo.
         if parts.count == 2, parts.first?.lowercased() == "ttv", parts.last?.lowercased() == "videos" {
             return "Tiktok - Videos"
+        }
+        if parts.count == 2, parts.first?.lowercased() == "xmd", parts.last?.lowercased() == "videos" {
+            return "XMegaDrive"
         }
         // Le préfixe de type est conservé : sans lui, `u/foo`
         // et `saved/foo` produiraient le même dossier `Foo` et leurs médias

@@ -183,7 +183,7 @@ struct LibraryView: View {
                     .padding(.horizontal, DS.space(4))
                 }
                 .padding(.bottom, DS.space(2))
-                .disabled(model.running)
+                .disabled(model.running || KDriveBatchController.shared.isRunning)
             }
         }
     }

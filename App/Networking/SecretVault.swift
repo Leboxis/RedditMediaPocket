@@ -62,9 +62,13 @@ final class SecretVault {
     private static func reprendreDepuisLesReglagesOrdinaires(account: String, current: String) -> String {
         let defaults = UserDefaults.standard
         guard let ancienne = defaults.string(forKey: account) else { return current }
-        defaults.removeObject(forKey: account)
-        guard current.isEmpty, !ancienne.isEmpty else { return current }
-        try? KeychainStore.store(ancienne, service: keychainService, account: account)
+        guard current.isEmpty, !ancienne.isEmpty else {
+            defaults.removeObject(forKey: account)
+            return current
+        }
+        if (try? KeychainStore.store(ancienne, service: keychainService, account: account)) != nil {
+            defaults.removeObject(forKey: account)
+        }
         return ancienne
     }
 }

@@ -48,10 +48,11 @@ public enum RedditHTMLListing {
             for anchor in anchorRegex.matches(in: block, range: NSRange(location: 0, length: blockNS.length)) {
                 let attributes = blockNS.substring(with: anchor.range(at: 1))
                 let inner = blockNS.substring(with: anchor.range(at: 2))
-                let isTitle = attributes.localizedCaseInsensitiveContains("title")
-                    && (attributes.range(of: "class=", options: .caseInsensitive) != nil)
-                let isComments = attributes.localizedCaseInsensitiveContains("comments")
-                    && (attributes.range(of: "class=", options: .caseInsensitive) != nil)
+                let classTokens = (attribute("class", in: attributes) ?? "")
+                    .lowercased()
+                    .split(whereSeparator: \.isWhitespace)
+                let isTitle = classTokens.contains("title")
+                let isComments = classTokens.contains("comments")
                 guard let href = attribute("href", in: attributes) else { continue }
                 if isTitle, titleLink == nil {
                     titleLink = absolute(href)
@@ -70,7 +71,7 @@ public enum RedditHTMLListing {
                 synthesized += #"<a href="\#(titleLink)"></a>"#
             }
             if let image = imageRegex.firstMatch(in: block, range: NSRange(location: 0, length: blockNS.length)),
-               let src = Optional(blockNS.substring(with: image.range(at: 1))).map({ cleanURL($0) }) {
+               let src = absolute(blockNS.substring(with: image.range(at: 1))) {
                 synthesized += #"<img src="\#(src)">"#
             }
             let published = timeRegex.firstMatch(in: block, range: NSRange(location: 0, length: blockNS.length))
@@ -98,6 +99,7 @@ public enum RedditHTMLListing {
     private static func absolute(_ href: String) -> String? {
         let clean = cleanURL(href)
         guard !clean.isEmpty else { return nil }
+        if clean.hasPrefix("//") { return "https:" + clean }
         if clean.hasPrefix("http") { return clean }
         if clean.hasPrefix("/") { return "https://www.reddit.com" + clean }
         return nil

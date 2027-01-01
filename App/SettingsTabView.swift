@@ -333,7 +333,7 @@ private struct DownloadSettings: View {
     private func syncCloudflareFollows() {
         Task {
             if reddit.hasSession, let suivis = try? await model.followedUsers() {
-                SuiviStore.enregistrerListe(suivis, notifier: false)
+                SuiviStore.enregistrerListeDistante(suivis, plateforme: .reddit, notifier: false)
             }
             await synchronisation.synchroniser()
         }

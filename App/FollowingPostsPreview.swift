@@ -68,7 +68,7 @@ struct FollowingPostsPreview: View {
                 } label: {
                     Image(systemName: "arrow.down.circle.fill").font(.title3)
                 }
-                .disabled(model.running)
+                .disabled(model.running || KDriveBatchController.shared.isRunning)
                 .accessibilityLabel(L("Tout télécharger", "Download all"))
             }
         }

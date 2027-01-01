@@ -61,8 +61,12 @@ import MediaCore
             store.httpCookieStore.getAllCookies { continuation.resume(returning: $0) }
         }
     }
+    @ObservationIgnored private var logoutGeneration = 0
+
     func refresh() async {
+        let generation = logoutGeneration
         let cookies = await allCookies()
+        guard !clearing, generation == logoutGeneration else { return }
         hasSession = cookies.contains {
             $0.name == "reddit_session" && RedditCookiePolicy.header(cookies: [$0], for: URL(string: "https://www.reddit.com/")!) != nil
         }
@@ -70,11 +74,13 @@ import MediaCore
     }
     func cookieHeader(for url: URL) async -> String? {
         guard !clearing, RedditCookiePolicy.allows(url) else { return nil }
+        let generation = logoutGeneration
         let cookies = await allCookies()
-        guard !clearing else { return nil }
+        guard !clearing, generation == logoutGeneration else { return nil }
         return RedditCookiePolicy.header(cookies: cookies, for: url)
     }
     func logout() async {
+        logoutGeneration += 1
         clearing = true
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { continuation.resume() }

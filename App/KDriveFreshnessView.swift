@@ -49,6 +49,7 @@ final class KDriveFreshnessCenter {
     @ObservationIgnored private var folderCache: [String: CachedFolder] = [:]
     @ObservationIgnored private var inferredRemoteCollections: [UserCollection] = []
     @ObservationIgnored private var indexedTarget: String?
+    @ObservationIgnored private var activeCheckTokens: [String: UUID] = [:]
     private(set) var isCheckingAll = false
     private(set) var checkedCount = 0
     private(set) var totalToCheck = 0
@@ -203,11 +204,11 @@ final class KDriveFreshnessCenter {
         let key = FilenamePolicy.kDriveNormalizedName(folder.name)
         var updated = remoteFolders
         updated[key] = folder
-        applyDirectoryIndex(Array(updated.values))
+        applyDirectoryIndex(Array(updated.values), markLoaded: hasLoadedIndex)
     }
 
     /// Indexe et pré-trie les sous-dossiers distants en une passe.
-    func applyDirectoryIndex(_ existing: [KDriveFolderItem]) {
+    func applyDirectoryIndex(_ existing: [KDriveFolderItem], markLoaded: Bool = true) {
         var index: [String: KDriveFolderItem] = [:]
         for item in existing {
             let key = FilenamePolicy.kDriveNormalizedName(item.name)
@@ -223,7 +224,9 @@ final class KDriveFreshnessCenter {
         folderCache.removeAll()
         inferredRemoteCollections = inferred
         remoteFolders = index
-        hasLoadedIndex = true
+        if markLoaded {
+            hasLoadedIndex = true
+        }
         lastGlobalError = nil
     }
 
@@ -262,6 +265,8 @@ final class KDriveFreshnessCenter {
         refreshFoldersFirst: Bool = true
     ) async {
         let canonical = collection.id
+        let checkToken = UUID()
+        activeCheckTokens[canonical] = checkToken
         setStatus(.checking, forCanonical: canonical)
         lastGlobalError = nil
 
@@ -294,6 +299,7 @@ final class KDriveFreshnessCenter {
                 sourceItems = []
             }
             try Task.checkCancellation()
+            guard activeCheckTokens[canonical] == checkToken else { return }
 
             let evaluation = KDriveFreshness.evaluate(
                 remoteFileNames: remoteNames,
@@ -305,10 +311,11 @@ final class KDriveFreshnessCenter {
             LogCenter.kdrive(L("kDrive : vérification de \(collection.displayName) — \(evaluation.summaryText).",
                                "kDrive: checked \(collection.displayName) — \(evaluation.summaryText)."))
         } catch is CancellationError {
-            if statuses[canonical]?.isChecking == true {
+            if activeCheckTokens[canonical] == checkToken, statuses[canonical]?.isChecking == true {
                 setStatus(nil, forCanonical: canonical)
             }
         } catch {
+            guard activeCheckTokens[canonical] == checkToken else { return }
             let message = error.localizedDescription
             setStatus(.unavailable(reason: message), forCanonical: canonical)
             checkedDates[canonical] = Date()
@@ -1429,10 +1436,12 @@ final class KDriveBatchController {
     private(set) var lastHadError = false
 
     @ObservationIgnored private var batchTask: Task<Void, Never>?
+    @ObservationIgnored private var batchGeneration = UUID()
 
     private init() {}
 
     func stop(model: Downloader) {
+        batchGeneration = UUID()
         batchTask?.cancel()
         batchTask = nil
         if model.running {
@@ -1455,7 +1464,9 @@ final class KDriveBatchController {
         driveId: String,
         parentDirectoryId: String
     ) {
-        guard !isRunning, !collections.isEmpty else { return }
+        guard !isRunning, !model.running, !KDriveContinuousUploadController.shared.isUploading, !collections.isEmpty else { return }
+        let generation = UUID()
+        batchGeneration = generation
         mode = .downloadAll
         isRunning = true
         completedCount = 0
@@ -1475,8 +1486,24 @@ final class KDriveBatchController {
                     driveId: driveId,
                     directoryId: parentDirectoryId
                 )
+                guard self.batchGeneration == generation else { return }
                 KDriveFreshnessCenter.shared.applyDirectoryIndex(existingSubdirectories)
+            } catch is CancellationError {
+                guard self.batchGeneration == generation else { return }
+                self.isRunning = false
+                self.mode = .idle
+                self.batchTask = nil
+                self.progressLabel = ""
+                return
             } catch {
+                guard self.batchGeneration == generation else { return }
+                if DownloadFailurePolicy.isCancellation(error) {
+                    self.isRunning = false
+                    self.mode = .idle
+                    self.batchTask = nil
+                    self.progressLabel = ""
+                    return
+                }
                 self.isRunning = false
                 self.mode = .idle
                 self.batchTask = nil
@@ -1494,7 +1521,7 @@ final class KDriveBatchController {
             var cancelled = false
 
             for collection in collections {
-                if Task.isCancelled { cancelled = true; break }
+                if Task.isCancelled || self.batchGeneration != generation { cancelled = true; break }
 
                 var remoteIndex: KDriveRemoteIndex?
                 var preFetchedRemoteCount: Int?
@@ -1507,6 +1534,7 @@ final class KDriveBatchController {
                             driveId: driveId,
                             directoryId: String(remoteFolder.id)
                         )
+                        guard self.batchGeneration == generation else { return }
                         remoteIndex = KDriveRemoteIndex(fileNames: remoteNames)
                         preFetchedRemoteCount = remoteNames.count
                         LogCenter.kdrive(L("kDrive (lot) : \(remoteNames.count) fichier(s) déjà présent(s) pour \(collection.displayName) — seuls les médias manquants seront téléchargés.",
@@ -1515,6 +1543,11 @@ final class KDriveBatchController {
                         cancelled = true
                         break
                     } catch {
+                        if DownloadFailurePolicy.isCancellation(error) {
+                            cancelled = true
+                            break
+                        }
+                        guard self.batchGeneration == generation else { return }
                         LogCenter.err(L("kDrive (lot) : lecture impossible pour \(collection.displayName) : \(error.localizedDescription)",
                                         "kDrive (batch): could not read \(collection.displayName): \(error.localizedDescription)"))
                         totalFailed += 1
@@ -1523,7 +1556,7 @@ final class KDriveBatchController {
                     }
                 }
 
-                if Task.isCancelled { cancelled = true; break }
+                if Task.isCancelled || self.batchGeneration != generation { cancelled = true; break }
 
                 self.progressLabel = L("Téléchargement : \(collection.displayName)",
                                        "Downloading: \(collection.displayName)")
@@ -1531,7 +1564,7 @@ final class KDriveBatchController {
                 model.download(user: collection.id, skippingRemoteMedia: remoteIndex)
 
                 while model.running {
-                    if Task.isCancelled {
+                    if Task.isCancelled || self.batchGeneration != generation {
                         model.stop()
                         while model.running {
                             try? await Task.sleep(for: .milliseconds(200))
@@ -1542,7 +1575,10 @@ final class KDriveBatchController {
                     try? await Task.sleep(for: .milliseconds(300))
                 }
 
-                if cancelled || Task.isCancelled { cancelled = true; break }
+                if cancelled || Task.isCancelled || self.batchGeneration != generation || model.lastRunWasCancelled {
+                    cancelled = true
+                    break
+                }
 
                 if model.storageLimitReached {
                     stoppedForStorage = true
@@ -1567,6 +1603,7 @@ final class KDriveBatchController {
                     preFetchedRemoteCount: preFetchedRemoteCount,
                     allowMarkUpToDate: allowMarkUpToDate
                 )
+                guard self.batchGeneration == generation else { return }
                 totalUploaded += outcome.uploaded
                 totalDeleted += outcome.deleted
                 totalFailed += outcome.failed
@@ -1579,6 +1616,7 @@ final class KDriveBatchController {
                 if stoppedForStorage { break }
             }
 
+            guard self.batchGeneration == generation else { return }
             self.isRunning = false
             self.mode = .idle
             self.batchTask = nil
@@ -1611,7 +1649,9 @@ final class KDriveBatchController {
         driveId: String,
         parentDirectoryId: String
     ) {
-        guard !isRunning, !collections.isEmpty else { return }
+        guard !isRunning, !model.running, !KDriveContinuousUploadController.shared.isUploading, !collections.isEmpty else { return }
+        let generation = UUID()
+        batchGeneration = generation
         mode = .uploadAndDelete
         isRunning = true
         completedCount = 0
@@ -1631,8 +1671,24 @@ final class KDriveBatchController {
                     driveId: driveId,
                     directoryId: parentDirectoryId
                 )
+                guard self.batchGeneration == generation else { return }
                 KDriveFreshnessCenter.shared.applyDirectoryIndex(existingSubdirectories)
+            } catch is CancellationError {
+                guard self.batchGeneration == generation else { return }
+                self.isRunning = false
+                self.mode = .idle
+                self.batchTask = nil
+                self.progressLabel = ""
+                return
             } catch {
+                guard self.batchGeneration == generation else { return }
+                if DownloadFailurePolicy.isCancellation(error) {
+                    self.isRunning = false
+                    self.mode = .idle
+                    self.batchTask = nil
+                    self.progressLabel = ""
+                    return
+                }
                 self.isRunning = false
                 self.mode = .idle
                 self.batchTask = nil
@@ -1649,7 +1705,7 @@ final class KDriveBatchController {
             var cancelled = false
 
             for collection in collections {
-                if Task.isCancelled { cancelled = true; break }
+                if Task.isCancelled || self.batchGeneration != generation { cancelled = true; break }
 
                 let outcome = await self.uploadAndCleanCollection(
                     collection,
@@ -1660,6 +1716,7 @@ final class KDriveBatchController {
                     existingSubdirectories: &existingSubdirectories,
                     allowMarkUpToDate: true
                 )
+                guard self.batchGeneration == generation else { return }
                 totalUploaded += outcome.uploaded
                 totalDeleted += outcome.deleted
                 totalFailed += outcome.failed
@@ -1671,6 +1728,7 @@ final class KDriveBatchController {
                 self.completedCount += 1
             }
 
+            guard self.batchGeneration == generation else { return }
             self.isRunning = false
             self.mode = .idle
             self.batchTask = nil
@@ -1797,7 +1855,8 @@ final class KDriveBatchController {
                     collectionID: collection.id,
                     skippedCount: duplicates.count,
                     alreadyOnDriveURLs: duplicates,
-                    remoteFileCount: remoteNames.count
+                    remoteFileCount: remoteNames.count,
+                    markUpToDateOnSuccess: allowMarkUpToDate
                 )
                 uploader.start(lot: lot, token: token, driveId: driveId)
 

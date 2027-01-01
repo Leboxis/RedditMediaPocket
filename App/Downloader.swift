@@ -41,6 +41,7 @@ final class Downloader {
     /// aucun média n'est perdu — mais l'archive n'est pas complète. Le bandeau
     /// d'information le signale sans bloquer, et disparaît au lancement suivant.
     private(set) var scanIncomplete = false
+    private(set) var lastRunWasCancelled = false
     var files: [URL] = []
     private(set) var loadingFiles = false
     var count = 0
@@ -346,6 +347,7 @@ final class Downloader {
     private var lastLoadedFolderMTime: Date?
     private var pendingSavedDuringReload: [(url: URL, size: Int64, date: Date, searchEntry: String?)] = []
     private var tokenTask: Task<String, Error>?
+    private var tokenTaskGeneration = 0
     private var token: String?
     private var tokenDate = Date.distantPast
     private var pendingRemoteIndex: KDriveRemoteIndex?
@@ -402,7 +404,11 @@ final class Downloader {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 let beforeIDs = self.collections.map(\.id)
-                self.collections.removeAll { !nonEmptyIDs.contains($0.id) && !CollectionFiles.hasMedia(in: self.root.appendingPathComponent($0.folderName, isDirectory: true)) }
+                self.collections.removeAll {
+                    $0.id != self.activeUser
+                        && !nonEmptyIDs.contains($0.id)
+                        && !CollectionFiles.hasMedia(in: self.root.appendingPathComponent($0.folderName, isDirectory: true))
+                }
                 var seen = Set(self.collections.map(\.id))
                 for col in discovered where seen.insert(col.id).inserted {
                     self.collections.append(col)
@@ -622,7 +628,7 @@ final class Downloader {
     /// filtres : sans cet enregistrement, un réglage saisi serait perdu à la
     /// fermeture de la feuille.
     func saveActiveFilter() {
-        guard let id = activeUser else { return }
+        guard let id = resolvedSource?.id ?? activeUser else { return }
         DownloadFilterStore.save(downloadFilter, for: id)
     }
 
@@ -708,8 +714,15 @@ final class Downloader {
         let folder = root.appendingPathComponent(collection.folderName, isDirectory: true)
         let rootURL = root
         let isTikTokVideo = collection.isTikTokVideo
+        let staged = rootURL.appendingPathComponent(".\(collection.folderName).deleting-\(UUID().uuidString)", isDirectory: true)
+        let removalTarget: URL
+        if fm.fileExists(atPath: folder.path), (try? fm.moveItem(at: folder, to: staged)) != nil {
+            removalTarget = staged
+        } else {
+            removalTarget = folder
+        }
         Task.detached(priority: .utility) {
-            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: removalTarget)
             if isTikTokVideo {
                 CollectionFiles.removeLegacyTikTokVideoFolders(in: rootURL)
             }
@@ -728,6 +741,8 @@ final class Downloader {
         UserDefaults.standard.removeObject(forKey: "tikTokResume.\(id)")
         UserDefaults.standard.removeObject(forKey: Self.xFetishVideoResumeKey(id))
         UserDefaults.standard.removeObject(forKey: Self.xFetishSelectionKey(id))
+        UserDefaults.standard.removeObject(forKey: Self.redditSelectionKey(id))
+        UserDefaults.standard.removeObject(forKey: Self.xMegaDriveSelectionKey(id))
         collections.removeAll { $0.id == id }
         saveCollections()
 
@@ -740,6 +755,7 @@ final class Downloader {
             activeUser = nil
             username = ""
             twitterSavedAccount = nil
+            downloadFilter = DownloadFilter()
             UserDefaults.standard.removeObject(forKey: "lastUsername")
         }
         status = ""
@@ -814,18 +830,35 @@ final class Downloader {
     func deleteAllDownloads() {
         guard !running else { return }
         let rootURL = root
-        Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            let folders = (try? fm.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]))?
-                .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && $0.lastPathComponent != "Inbox" } ?? []
-            folders.forEach { try? fm.removeItem(at: $0) }
+        let folders = (try? fm.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]))?
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && $0.lastPathComponent != "Inbox" } ?? []
+        var stagedForRemoval: [URL] = []
+        for folder in folders {
+            let staged = rootURL.appendingPathComponent(".\(folder.lastPathComponent).deleting-\(UUID().uuidString)", isDirectory: true)
+            if (try? fm.moveItem(at: folder, to: staged)) != nil {
+                stagedForRemoval.append(staged)
+            } else {
+                stagedForRemoval.append(folder)
+            }
+        }
+        if !stagedForRemoval.isEmpty {
+            Task.detached(priority: .utility) {
+                let fm = FileManager.default
+                for target in stagedForRemoval { try? fm.removeItem(at: target) }
+            }
         }
         for collection in collections {
+            UserDefaults.standard.removeObject(forKey: Self.visitedKey(collection.id))
+            UserDefaults.standard.removeObject(forKey: Self.cursorKey(collection.id))
+            UserDefaults.standard.removeObject(forKey: Self.frontierKey(collection.id))
             Self.clearSavedMediaCount(for: collection.id)
             UserDefaults.standard.removeObject(forKey: "xMediaResume.\(collection.id)")
             UserDefaults.standard.removeObject(forKey: "xBookmarkResume.\(collection.id)")
             UserDefaults.standard.removeObject(forKey: "tikTokResume.\(collection.id)")
             UserDefaults.standard.removeObject(forKey: Self.xFetishVideoResumeKey(collection.id))
+            UserDefaults.standard.removeObject(forKey: Self.xFetishSelectionKey(collection.id))
+            UserDefaults.standard.removeObject(forKey: Self.redditSelectionKey(collection.id))
+            UserDefaults.standard.removeObject(forKey: Self.xMegaDriveSelectionKey(collection.id))
         }
         UserDefaults.standard.removeObject(forKey: Self.tikTokVideoSelectionKey)
         collections = []
@@ -833,6 +866,7 @@ final class Downloader {
         activeUser = nil
         username = ""
         twitterSavedAccount = nil
+        downloadFilter = DownloadFilter()
         UserDefaults.standard.removeObject(forKey: "lastUsername")
         status = ""
         reload()
@@ -987,6 +1021,8 @@ final class Downloader {
         // Relance manuelle : on oublie les pauses enregistrées et on retente
         // vraiment le serveur au lieu de bloquer en local.
         network.resetRateLimits()
+        tikTokCDNRefusals = 0
+        lastRunWasCancelled = false
         running = true; stopping = false; discovered = 0; count = 0; status = ""; failed = 0
         scanIncomplete = false
         transferUnit = nil
@@ -1008,6 +1044,7 @@ final class Downloader {
             catch {
                 tokenTask?.cancel(); tokenTask = nil; token = nil
                 if Task.isCancelled || DownloadFailurePolicy.isCancellation(error) {
+                    lastRunWasCancelled = true
                     status = L("Arrêté", "Stopped")
                     LogCenter.info(L("Parcours arrêté après \(Int(Date().timeIntervalSince(started))) s : \(count) fichiers conservés pendant cette session.", "Run stopped after \(Int(Date().timeIntervalSince(started))) s: \(count) files kept during this run."))
                 } else if case XFetishError.tooManyPages = error {
@@ -1506,7 +1543,11 @@ final class Downloader {
             collections.removeAll { $0.isTikTokVideo && $0.id != canonical }
         }
         UserDefaults.standard.set(canonical, forKey: "lastUsername")
+        let previousActive = activeUser
         activeUser = canonical
+        if previousActive != canonical {
+            downloadFilter = DownloadFilterStore.load(canonical)
+        }
         upsertCollection(source)
         reload()
         let folder = root.appendingPathComponent(source.folderName, isDirectory: true)
@@ -2240,7 +2281,9 @@ final class Downloader {
         var pageRemaining: [Int: Int] = [:]
         var pageCheckpoints: [Int: String?] = [:]
         func flushCheckpoints() {
-            while let head = pageOrder.first, pageRemaining[head, default: 0] == 0 {
+            while let head = pageOrder.first,
+                  pageRemaining[head, default: 0] == 0,
+                  pageCheckpoints.keys.contains(head) {
                 pageOrder.removeFirst()
                 pageRemaining.removeValue(forKey: head)
                 guard let storedCursor = pageCheckpoints.removeValue(forKey: head) else { continue }
@@ -2275,98 +2318,103 @@ final class Downloader {
             })
         }
         // Une tâche non structurée n’hérite pas de l’annulation : arrêter le
-        // parcours doit arrêter les transferts encore en vol.
-        defer {
+        // parcours doit arrêter les transferts encore en vol et les attendre
+        // avant de sortir, pour ne jamais décrémenter `active` après coup.
+        let completed: Bool
+        do {
+            completed = try await XMediaTraversal.run(
+                cursor: resumeCursor,
+                maximumPages: 100,
+                maximumPosts: postLimit,
+                // Les signets contiennent des posts texte seul : deux pages sans
+                // média nouveau ne prouvent pas que les plus anciens sont archivés.
+                stopAfterIdlePages: !isBookmarks,
+                fetch: { cursor in
+                // Une erreur fatale survenue chez un consommateur arrête aussi la
+                // pagination : inutile de lire des pages que personne ne videra.
+                if let pipelineError { throw pipelineError }
+                try self.checkStorageQuota(folder: folder, canonical: canonical)
+                activePageIndex = nextPageIndex
+                nextPageIndex += 1
+                pageOrder.append(activePageIndex)
+                scannedPages += 1
+                let page: XMediaPage
+                switch feed {
+                case .profile:
+                    self.status = L("Recherche des médias X… page \(scannedPages)", "Searching X media… page \(scannedPages)")
+                    let data = try await self.fetchXMediaPage(userID: identity, cursor: cursor)
+                    page = try XTwitterMedia.parseMediaPage(data)
+                    LogCenter.info(L("X : page \(scannedPages), \(page.posts.count) posts avec média.", "X: page \(scannedPages), \(page.posts.count) posts with media."))
+                case .bookmarks:
+                    self.status = L("Recherche dans les signets X… page \(scannedPages)", "Searching X bookmarks… page \(scannedPages)")
+                    page = try await self.fetchXBookmarksPage(cursor: cursor)
+                    LogCenter.info(L("X signets : page \(scannedPages), \(page.posts.count) posts avec média.", "X bookmarks: page \(scannedPages), \(page.posts.count) posts with media."))
+                    // Même preuve que la résolution d'un profil pour `tw` : une
+                    // page lue confirme que la session X est acceptée par l'API.
+                    if !xAPIAcceptedThisRun {
+                        xAPIAcceptedThisRun = true
+                        XSession.shared.recordAPIAcceptance(true)
+                    }
+                }
+                return page
+            }, process: { pagePosts -> Bool in
+                var fresh: [XPost] = []
+                for post in pagePosts where scanned.insert(post.id).inserted {
+                    // Un média déjà enregistré ne vaut pas une seconde page à relire
+                    // pour lui : le post entier est écarté si tous ses médias sont là.
+                    let missing = post.media.filter { !savedIDs.contains($0.storageKey) }
+                    guard !missing.isEmpty else { continue }
+                    fresh.append(XPost(id: post.id, text: post.text, publishedAt: post.publishedAt, media: missing))
+                }
+                // Rien de nouveau sur cette page : le parcours la comptera comme
+                // « rattrapé ». Un média en échec reste `missing`, donc sa page est
+                // toujours considérée comme nouvelle et se voit retenter.
+                guard !fresh.isEmpty else { return false }
+
+                var mediaOverrides: [String: [Media]] = [:]
+                var posts: [Post] = []
+                for post in fresh {
+                    for media in post.media {
+                        // L'identifiant du média entre dans le nom de fichier :
+                        // c'est lui que `FilenamePolicy.xMediaID` relit au
+                        // lancement suivant pour ne pas retélécharger. Un
+                        // identifiant de post ne conviendrait pas, un même média
+                        // pouvant apparaître dans plusieurs posts. `storageKey`
+                        // est la forme canonique, écrite à côté de sa lecture.
+                        let id = media.storageKey
+                        mediaOverrides[id] = [.direct(media.url)]
+                        posts.append(Post(id: id, title: post.text, html: "",
+                                          publishedAt: post.publishedAt,
+                                          link: "https://x.com/i/status/\(post.id)"))
+                    }
+                }
+                let downloads = try await prepareDownloads(posts, folder: folder,
+                    seenMedia: &seenMedia, usedFilenames: &usedFilenames,
+                    author: canonical, mediaOverrides: mediaOverrides, mediaHeaders: [:])
+                guard !downloads.isEmpty else { return false }
+                discovered += downloads.count
+                preparedHere += downloads.count
+                // Le total de la barre suit le parcours : chaque page repérée
+                // l'étend, les transferts terminés remplissent la fraction.
+                if transferUnit?.total != discovered {
+                    transferUnit?.total = discovered
+                }
+                pageRemaining[activePageIndex] = downloads.count
+                for item in downloads { channel.send((item, activePageIndex)) }
+                return true
+            }, persist: { cursor in
+                // Un parcours borné part toujours des signets récents sans écraser
+                // une reprise `Tous` en cours.
+                guard postLimit == nil else { return }
+                pageCheckpoints[activePageIndex] = cursor
+                flushCheckpoints()
+            })
+        } catch {
             channel.finish()
             for worker in workers { worker.cancel() }
+            for worker in workers { await worker.value }
+            throw error
         }
-        let completed = try await XMediaTraversal.run(
-            cursor: resumeCursor,
-            maximumPages: 100,
-            maximumPosts: postLimit,
-            // Les signets contiennent des posts texte seul : deux pages sans
-            // média nouveau ne prouvent pas que les plus anciens sont archivés.
-            stopAfterIdlePages: !isBookmarks,
-            fetch: { cursor in
-            // Une erreur fatale survenue chez un consommateur arrête aussi la
-            // pagination : inutile de lire des pages que personne ne videra.
-            if let pipelineError { throw pipelineError }
-            try self.checkStorageQuota(folder: folder, canonical: canonical)
-            activePageIndex = nextPageIndex
-            nextPageIndex += 1
-            pageOrder.append(activePageIndex)
-            scannedPages += 1
-            let page: XMediaPage
-            switch feed {
-            case .profile:
-                self.status = L("Recherche des médias X… page \(scannedPages)", "Searching X media… page \(scannedPages)")
-                let data = try await self.fetchXMediaPage(userID: identity, cursor: cursor)
-                page = try XTwitterMedia.parseMediaPage(data)
-                LogCenter.info(L("X : page \(scannedPages), \(page.posts.count) posts avec média.", "X: page \(scannedPages), \(page.posts.count) posts with media."))
-            case .bookmarks:
-                self.status = L("Recherche dans les signets X… page \(scannedPages)", "Searching X bookmarks… page \(scannedPages)")
-                page = try await self.fetchXBookmarksPage(cursor: cursor)
-                LogCenter.info(L("X signets : page \(scannedPages), \(page.posts.count) posts avec média.", "X bookmarks: page \(scannedPages), \(page.posts.count) posts with media."))
-                // Même preuve que la résolution d'un profil pour `tw` : une
-                // page lue confirme que la session X est acceptée par l'API.
-                if !xAPIAcceptedThisRun {
-                    xAPIAcceptedThisRun = true
-                    XSession.shared.recordAPIAcceptance(true)
-                }
-            }
-            return page
-        }, process: { pagePosts -> Bool in
-            var fresh: [XPost] = []
-            for post in pagePosts where scanned.insert(post.id).inserted {
-                // Un média déjà enregistré ne vaut pas une seconde page à relire
-                // pour lui : le post entier est écarté si tous ses médias sont là.
-                let missing = post.media.filter { !savedIDs.contains($0.storageKey) }
-                guard !missing.isEmpty else { continue }
-                fresh.append(XPost(id: post.id, text: post.text, publishedAt: post.publishedAt, media: missing))
-            }
-            // Rien de nouveau sur cette page : le parcours la comptera comme
-            // « rattrapé ». Un média en échec reste `missing`, donc sa page est
-            // toujours considérée comme nouvelle et se voit retenter.
-            guard !fresh.isEmpty else { return false }
-
-            var mediaOverrides: [String: [Media]] = [:]
-            var posts: [Post] = []
-            for post in fresh {
-                for media in post.media {
-                    // L'identifiant du média entre dans le nom de fichier :
-                    // c'est lui que `FilenamePolicy.xMediaID` relit au
-                    // lancement suivant pour ne pas retélécharger. Un
-                    // identifiant de post ne conviendrait pas, un même média
-                    // pouvant apparaître dans plusieurs posts. `storageKey`
-                    // est la forme canonique, écrite à côté de sa lecture.
-                    let id = media.storageKey
-                    mediaOverrides[id] = [.direct(media.url)]
-                    posts.append(Post(id: id, title: post.text, html: "",
-                                      publishedAt: post.publishedAt,
-                                      link: "https://x.com/i/status/\(post.id)"))
-                }
-            }
-            let downloads = try await prepareDownloads(posts, folder: folder,
-                seenMedia: &seenMedia, usedFilenames: &usedFilenames,
-                author: canonical, mediaOverrides: mediaOverrides, mediaHeaders: [:])
-            guard !downloads.isEmpty else { return false }
-            discovered += downloads.count
-            preparedHere += downloads.count
-            // Le total de la barre suit le parcours : chaque page repérée
-            // l'étend, les transferts terminés remplissent la fraction.
-            if transferUnit?.total != discovered {
-                transferUnit?.total = discovered
-            }
-            pageRemaining[activePageIndex] = downloads.count
-            for item in downloads { channel.send((item, activePageIndex)) }
-            return true
-        }, persist: { cursor in
-            // Un parcours borné part toujours des signets récents sans écraser
-            // une reprise `Tous` en cours.
-            guard postLimit == nil else { return }
-            pageCheckpoints[activePageIndex] = cursor
-            flushCheckpoints()
-        })
         // Fin du parcours : ferme le canal et attend que les transferts en
         // cours se terminent. Une erreur fatale (429, session révoquée)
         // l'emporte sur une annulation de parcours.
@@ -2523,11 +2571,14 @@ final class Downloader {
             let headers = TikTokAPI.headers(referer: ref.url, browserAgent: pageAgent)
             detail = try TikTokWeb.parseVideoPage(try await network.data(ref.url, headers: headers))
         } catch {
+            if DownloadFailurePolicy.isCancellation(error) { throw error }
+            if case NetworkError.limited = error { throw error }
             LogCenter.info(L("TikTok : page vidéo illisible en direct, relecture dans la WebView cachée.",
                              "TikTok: video page unreadable directly, re-reading it in the hidden WebView."))
             var fallbackError = error
             var resolved: TikTokWeb.TikTokVideoDetail?
             for attempt in cascade.dropFirst() where resolved == nil {
+                try Task.checkCancellation()
                 guard let data = await TikTokVideoPageReader().read(ref.url, desktopUserAgent: attempt.desktop) else {
                     LogCenter.info(L(attempt.desktop ? "TikTok : WebView desktop sans JSON d'hydratation, essai suivant."
                                                      : "TikTok : WebView mobile sans JSON d'hydratation, essai suivant.",
@@ -2547,6 +2598,7 @@ final class Downloader {
                                      "TikTok: hydration JSON from the WebView unreadable, trying next."))
                 }
             }
+            try Task.checkCancellation()
             guard let fallback = resolved else { throw fallbackError }
             detail = fallback
         }
@@ -2893,6 +2945,7 @@ final class Downloader {
         /// Dossier visé, pour le diagnostic.
         private let collectionID: String?
         private var triedMinimal = false
+        private var useMinimal = false
         private var cursor = ""
         private var hasMore = true
         private var pending: Data?
@@ -2929,7 +2982,8 @@ final class Downloader {
         }
 
         private func fetchPage() async -> Data? {
-            guard let response = await paginator.signedFetch(makeURL(cursor)) else {
+            let buildURL = (useMinimal ? minimalURL : nil) ?? makeURL
+            guard let response = await paginator.signedFetch(buildURL(cursor)) else {
                 LogCenter.info(L("TikTok : appel signé sans réponse (page fermée ou délai dépassé).",
                                  "TikTok: signed call returned nothing (page closed or timed out)."))
                 hasMore = false
@@ -2977,6 +3031,7 @@ final class Downloader {
                         } else {
                             LogCenter.info(L("TikTok : la requête minimale a livré \(alt.page.posts.count) publication(s).",
                                              "TikTok: the minimal query delivered \(alt.page.posts.count) post(s)."))
+                            useMinimal = true
                             pagesServed += 1
                             cursor = alt.page.nextCursor ?? ""
                             hasMore = alt.page.hasMore && !cursor.isEmpty
@@ -3961,7 +4016,7 @@ final class Downloader {
                 // filtre exigeant ferait relire tout le flux à chaque lancement.
                 if filter.isActive {
                     let isDirectVideoPage = xFetishVideos[post.id] != nil || xMegaDriveVideos[post.id] != nil
-                    let kind = Self.mediaKind(for: item, xFetishVideo: isDirectVideoPage)
+                    let kind = Self.mediaKind(for: item, xFetishVideo: isDirectVideoPage, forcedExtension: mediaExtensions[post.id])
                     guard filter.allows(kind: kind, title: post.title, publishedAt: post.publishedAt) else {
                         skippedFilter += 1
                         continue
@@ -4036,13 +4091,13 @@ final class Downloader {
     /// Nature d'un média candidat, pour les filtres. Une vidéo Reddit ou
     /// X-Fetish est une vidéo ; un GIF animé X arrive en `.mp4` et compte comme
     /// vidéo, faute d'information contraire dans le flux.
-    private static func mediaKind(for media: Media, xFetishVideo: Bool) -> DownloadFilter.MediaKind {
+    private static func mediaKind(for media: Media, xFetishVideo: Bool, forcedExtension: String? = nil) -> DownloadFilter.MediaKind {
         if xFetishVideo { return .video }
         switch media {
         case .redditVideo: return .video
         case .redgifs: return .gif
         case .direct(let url):
-            let ext = url.pathExtension.lowercased()
+            let ext = (forcedExtension ?? url.pathExtension).lowercased()
             if ["mp4", "mov", "m4v"].contains(ext) { return .video }
             if ext == "gif" { return .gif }
             return .image
@@ -4431,18 +4486,25 @@ final class Downloader {
     }
 
     private func redgifsToken() async throws -> String {
+        try Task.checkCancellation()
         if let token, Date().timeIntervalSince(tokenDate) < 1800 { return token }
         // Décision Jev A bug 11 : si la tâche précédente a été annulée (Stop),
         // on l'oublie et on recrée proprement au lieu de rejouer l'annulation.
         if let existing = tokenTask {
             do {
                 return try await existing.value
-            } catch is CancellationError {
-                tokenTask = nil
             } catch {
-                throw error
+                try Task.checkCancellation()
+                if DownloadFailurePolicy.isCancellation(error) {
+                    tokenTask = nil
+                } else {
+                    throw error
+                }
             }
         }
+        try Task.checkCancellation()
+        tokenTaskGeneration += 1
+        let generation = tokenTaskGeneration
         let request = Task { @MainActor in
             struct Auth: Decodable { let token: String }
             let data = try await network.data(URL(string: "https://api.redgifs.com/v2/auth/temporary")!)
@@ -4451,12 +4513,15 @@ final class Downloader {
         tokenTask = request
         do {
             let result = try await request.value
-            token = result; tokenDate = Date()
-            tokenTask = nil
+            if tokenTaskGeneration == generation {
+                token = result; tokenDate = Date()
+                tokenTask = nil
+            }
             return result
         } catch {
-            if request.isCancelled { tokenTask = nil }
-            else { tokenTask = nil }
+            if tokenTaskGeneration == generation {
+                tokenTask = nil
+            }
             throw error
         }
     }
@@ -4494,6 +4559,8 @@ final class Downloader {
                 tikTokCDNRefusals = 0
                 return (saved, false)
             } catch {
+                if DownloadFailurePolicy.isCancellation(error) { throw error }
+                if case NetworkError.limited = error { throw error }
                 // Repli général sur refus 403/404, quelle que soit la source :
                 // d'abord les miroirs déclarés pour ce post (ex. source
                 // `preview.redd.it` full-res d'un post Reddit), puis la
@@ -4505,12 +4572,17 @@ final class Downloader {
                 }()
                 if genericRefusal || Self.tikTokRefusalCode(error, media: url) != nil {
                     for candidate in mirrors + RedditCDN.fallbacks(for: url) where candidate != url {
+                        try Task.checkCancellation()
                         LogCenter.net(L("Miroir \(candidate.host ?? "CDN")…", "Mirror \(candidate.host ?? "CDN")…"))
                         do {
                             let saved = try await network.download(candidate, headers: headers)
                             tikTokCDNRefusals = 0
                             return (saved, false)
-                        } catch { continue }
+                        } catch {
+                            if DownloadFailurePolicy.isCancellation(error) { throw error }
+                            if case NetworkError.limited = error { throw error }
+                            continue
+                        }
                     }
                 }
                 // Toute défaillance d'un média TikTok passe par les replis. Le
@@ -4525,6 +4597,7 @@ final class Downloader {
                 // la même URL au vrai navigateur — d'abord le fetch de la page,
                 // puis une navigation complète (WKDownload) conduite par WebKit
                 // lui-même : cookies, UA et en-têtes Sec-Fetch du lecteur.
+                try Task.checkCancellation()
                 if let webFetch = tikTokWebFetch {
                     LogCenter.net(L("TikTok : direct refusé (HTTP \(code)), essai depuis la page TikTok…",
                                    "TikTok: direct refused (HTTP \(code)), trying from the TikTok page…"))
@@ -4535,6 +4608,7 @@ final class Downloader {
                         return (temporary, false)
                     }
                 }
+                try Task.checkCancellation()
                 if let browserDownload = tikTokWebDownload {
                     LogCenter.net(L("TikTok : essai par navigation dans la WebView…",
                                     "TikTok: trying a download through the WebView…"))
@@ -4545,6 +4619,7 @@ final class Downloader {
                         return (temporary, false)
                     }
                 }
+                try Task.checkCancellation()
                 tikTokCatchCDNRefusal()
                 throw NetworkError.refused(code)
             }

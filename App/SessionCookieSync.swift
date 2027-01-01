@@ -35,9 +35,16 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
     private var observateursInstallees = false
     private var notificationObserver: NSObjectProtocol?
     private var restaurationRecente = false
+    private var restaurationInitialeReussie = false
+    private var operationEnCours = false
+    private var syncEnAttente = false
     private var tacheAntiRebond: Task<Void, Never>?
+    private var tacheFinRestauration: Task<Void, Never>?
     /// Empreinte canonique de la dernière copie envoyée, pour éviter les allers-retours inutiles.
     private var derniereEmpreinte: String?
+
+    private static let maxCookiesParSite = 400
+    private static let maxLongueurChamp = 8_192
 
     init(client: CookiesAPIClientProtocol = CookiesAPIClient()) {
         self.client = client
@@ -92,10 +99,23 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
         let tous = await withCheckedContinuation { (continuation: CheckedContinuation<[HTTPCookie], Never>) in
             store(pour: site).httpCookieStore.getAllCookies { continuation.resume(returning: $0) }
         }
-        return tous.compactMap { cookie in
-            guard site.accepte(domain: cookie.domain) else { return nil }
-            return CookieRecord(cookie: cookie)
+        let maintenant = Date()
+        var filtres: [CookieRecord] = []
+        filtres.reserveCapacity(min(tous.count, Self.maxCookiesParSite))
+        for cookie in tous {
+            guard site.accepte(domain: cookie.domain) else { continue }
+            if let expiration = cookie.expiresDate, expiration <= maintenant { continue }
+            guard let record = CookieRecord(cookie: cookie) else { continue }
+            guard !record.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !record.domain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  record.name.count <= Self.maxLongueurChamp,
+                  record.domain.count <= Self.maxLongueurChamp,
+                  record.path.count <= Self.maxLongueurChamp,
+                  record.value.count <= Self.maxLongueurChamp else { continue }
+            filtres.append(record)
+            if filtres.count >= Self.maxCookiesParSite { break }
         }
+        return filtres
     }
 
     /// Empreinte déterministe : l'ordre du dictionnaire ou des cookies ne doit pas
@@ -119,7 +139,7 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
 
     /// Programme un envoi groupé après une courte attente.
     func planifierSynchronisation() {
-        guard !restaurationRecente else { return }
+        guard !restaurationRecente, restaurationInitialeReussie else { return }
         tacheAntiRebond?.cancel()
         tacheAntiRebond = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -134,6 +154,29 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
             etat = L("Clé API requise", "API key required")
             return
         }
+        if operationEnCours {
+            syncEnAttente = true
+            return
+        }
+        // Ne jamais écraser le serveur tant qu'une lecture initiale n'a pas réussi :
+        // un démarrage hors ligne laisserait les magasins vides et effacerait les
+        // sessions distantes des autres sites.
+        if !restaurationInitialeReussie {
+            await restaurer()
+            return
+        }
+        operationEnCours = true
+        defer {
+            operationEnCours = false
+            if syncEnAttente {
+                syncEnAttente = false
+                Task { @MainActor in await self.synchroniser() }
+            }
+        }
+        await envoyerSynchronisation()
+    }
+
+    private func envoyerSynchronisation() async {
         var sites: [String: [CookieRecord]] = [:]
         for site in SiteSession.allCases {
             sites[site.rawValue] = await cookies(pour: site)
@@ -164,15 +207,27 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
             etat = L("Clé API requise", "API key required")
             return
         }
+        guard !operationEnCours else { return }
+        operationEnCours = true
+        tacheAntiRebond?.cancel()
+        tacheFinRestauration?.cancel()
         restaurationRecente = true
         defer {
-            Task { @MainActor [weak self] in
+            operationEnCours = false
+            tacheFinRestauration?.cancel()
+            tacheFinRestauration = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled else { return }
                 self?.restaurationRecente = false
+            }
+            if syncEnAttente, restaurationInitialeReussie {
+                syncEnAttente = false
+                Task { @MainActor in await self.synchroniser() }
             }
         }
         do {
             let sauvegarde = try await client.lire()
+            restaurationInitialeReussie = true
             var restaures: [String] = []
             for site in SiteSession.allCases {
                 guard let enregistrements = sauvegarde.sites[site.rawValue],
@@ -199,7 +254,7 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
             if restaures.isEmpty {
                 // Aucune copie distante : on prend celle déjà présente sur l'appareil.
                 etat = L("Aucune session distante", "No remote session")
-                await synchroniser()
+                await envoyerSynchronisation()
             } else {
                 etat = L("Sessions restaurées", "Sessions restored")
             }
@@ -214,6 +269,7 @@ final class SessionCookieSyncService: NSObject, WKHTTPCookieStoreObserver {
         guard KeychainStore.get() != nil else { return }
         do {
             try await client.supprimer()
+            restaurationInitialeReussie = true
             derniereEmpreinte = nil
             sitesSauvegardes = []
             etat = L("Sessions distantes effacées", "Remote sessions cleared")

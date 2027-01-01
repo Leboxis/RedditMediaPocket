@@ -43,6 +43,25 @@ public struct CookieRecord: Codable, Sendable, Equatable {
         self.portList = portList
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case name, value, domain, path, expires, secure, httpOnly, version, comment, commentURL, portList
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.value = try c.decode(String.self, forKey: .value)
+        self.domain = try c.decode(String.self, forKey: .domain)
+        self.path = try c.decodeIfPresent(String.self, forKey: .path) ?? "/"
+        self.expires = try c.decodeIfPresent(Date.self, forKey: .expires)
+        self.secure = try c.decodeIfPresent(Bool.self, forKey: .secure) ?? false
+        self.httpOnly = try c.decodeIfPresent(Bool.self, forKey: .httpOnly) ?? false
+        self.version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 0
+        self.comment = try c.decodeIfPresent(String.self, forKey: .comment)
+        self.commentURL = try c.decodeIfPresent(String.self, forKey: .commentURL)
+        self.portList = try c.decodeIfPresent([Int].self, forKey: .portList)
+    }
+
     public init?(cookie: HTTPCookie) {
         guard !cookie.name.isEmpty, !cookie.domain.isEmpty else { return nil }
         self.name = cookie.name
@@ -68,15 +87,19 @@ public struct CookieRecord: Codable, Sendable, Equatable {
             .domain: domain,
             .path: path.isEmpty ? "/" : path,
             .version: version,
-            .secure: secure,
         ]
+        // NSHTTPCookieSecure doit être omis pour un cookie non sécurisé : toute
+        // valeur non nulle (même `false`) le marque comme `isSecure == true`.
+        if secure { properties[.secure] = "TRUE" }
         // Foundation ne publie pas de constante pour HttpOnly : la clé brute
         // est reconnue par HTTPCookie et par le magasin WebKit.
         if httpOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
         if let expires { properties[.expires] = expires }
         if let comment { properties[.comment] = comment }
         if let commentURL, let url = URL(string: commentURL) { properties[.commentURL] = url }
-        if let portList { properties[.port] = portList.map { NSNumber(value: $0) } }
+        if let portList, !portList.isEmpty {
+            properties[.port] = portList.map(String.init).joined(separator: ",")
+        }
         return HTTPCookie(properties: properties)
     }
 }

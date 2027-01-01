@@ -122,8 +122,23 @@ function tropDeTentatives(requete: Request, maintenant = Date.now()): boolean {
   return historiqueRecent(adresseCliente(requete), maintenant).length >= TENTATIVES_MAX;
 }
 
+/** Nombre maximal d'adresses suivies simultanément en mémoire. */
+const TENTATIVES_MAX_ADRESSES = 1_000;
+
 function noterEchec(requete: Request, maintenant = Date.now()): void {
   const cle = adresseCliente(requete);
+  if (tentatives.size >= TENTATIVES_MAX_ADRESSES && !tentatives.has(cle)) {
+    for (const [adresse, instants] of tentatives) {
+      if (instants.every((instant) => maintenant - instant >= TENTATIVES_FENETRE_MS)) {
+        tentatives.delete(adresse);
+      }
+    }
+    while (tentatives.size >= TENTATIVES_MAX_ADRESSES) {
+      const plusAncienne = tentatives.keys().next().value;
+      if (plusAncienne === undefined) break;
+      tentatives.delete(plusAncienne);
+    }
+  }
   const historique = historiqueRecent(cle, maintenant);
   historique.push(maintenant);
   tentatives.set(cle, historique);
@@ -164,9 +179,42 @@ async function lireCorps(
   limiteOctets = MAX_LONGUEUR_CORPS
 ): Promise<Record<string, unknown> | Response> {
   try {
-    const texte = await requete.text();
-    if (texte.length > limiteOctets) {
-      return erreur(413, "Corps trop volumineux");
+    const enteteLongueur = requete.headers.get("Content-Length");
+    if (enteteLongueur !== null) {
+      const declaree = Number(enteteLongueur);
+      if (Number.isFinite(declaree) && declaree > limiteOctets) {
+        return erreur(413, "Corps trop volumineux");
+      }
+    }
+    let texte: string;
+    if (requete.body) {
+      const lecteur = requete.body.getReader();
+      const morceaux: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await lecteur.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > limiteOctets) {
+            await lecteur.cancel();
+            return erreur(413, "Corps trop volumineux");
+          }
+          morceaux.push(value);
+        }
+      }
+      const assemble = new Uint8Array(total);
+      let decalage = 0;
+      for (const morceau of morceaux) {
+        assemble.set(morceau, decalage);
+        decalage += morceau.byteLength;
+      }
+      texte = new TextDecoder().decode(assemble);
+    } else {
+      texte = await requete.text();
+      if (new TextEncoder().encode(texte).byteLength > limiteOctets) {
+        return erreur(413, "Corps trop volumineux");
+      }
     }
     if (!texte.trim()) return {};
     const valeur: unknown = JSON.parse(texte);
@@ -212,12 +260,17 @@ function identifiant(brut: string): number | null {
 /** Liste paginée, avec filtres optionnels « search » et « type ». */
 async function lister(requete: Request, env: Env): Promise<Response> {
   const url = new URL(requete.url);
-  const pageBrute = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
-  const page = Number.isFinite(pageBrute) && pageBrute >= 1 ? pageBrute : 1;
   const limiteBrute = Number.parseInt(url.searchParams.get("limit") ?? "20", 10);
   const limit = Number.isFinite(limiteBrute)
     ? Math.min(100, Math.max(1, limiteBrute))
     : 20;
+  const pageBrute = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
+  const page =
+    Number.isSafeInteger(pageBrute) &&
+    pageBrute >= 1 &&
+    Number.isSafeInteger((pageBrute - 1) * limit)
+      ? pageBrute
+      : 1;
   const recherche = (url.searchParams.get("search") ?? "").trim();
   const type = (url.searchParams.get("type") ?? "").trim();
 
@@ -228,8 +281,9 @@ async function lister(requete: Request, env: Env): Promise<Response> {
     valeurs.push(type);
   }
   if (recherche) {
-    conditions.push("(name LIKE ? OR description LIKE ?)");
-    const motif = `%${recherche}%`;
+    conditions.push("(name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')");
+    const echappee = recherche.replace(/[\\%_]/g, "\\$&");
+    const motif = `%${echappee}%`;
     valeurs.push(motif, motif);
   }
   const ou = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
@@ -458,6 +512,28 @@ export function cookieValide(valeur: unknown): boolean {
   for (const cle of ["secure", "httpOnly"] as const) {
     if (cle in cookie && typeof cookie[cle] !== "boolean") return false;
   }
+  if (
+    "version" in cookie &&
+    cookie.version !== null &&
+    (typeof cookie.version !== "number" || !Number.isInteger(cookie.version))
+  ) {
+    return false;
+  }
+  for (const cle of ["comment", "commentURL"] as const) {
+    if (cle in cookie && cookie[cle] !== null) {
+      const champ = cookie[cle];
+      if (typeof champ !== "string" || champ.length > MAX_LONGUEUR_CHAMP) return false;
+    }
+  }
+  if ("portList" in cookie && cookie.portList !== null) {
+    if (
+      !Array.isArray(cookie.portList) ||
+      cookie.portList.length > 64 ||
+      !cookie.portList.every((port) => typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535)
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -488,7 +564,8 @@ async function lireCookies(env: Env): Promise<Response> {
   const sites: Record<string, unknown> = {};
   let derniere: string | null = null;
   for (const ligne of resultat.results) {
-    sites[ligne.site] = (await dechiffrer(ligne.data, env)) ?? [];
+    const dechiffre = await dechiffrer(ligne.data, env);
+    sites[ligne.site] = Array.isArray(dechiffre) ? dechiffre : [];
     if (ligne.updated_at && (!derniere || ligne.updated_at > derniere)) derniere = ligne.updated_at;
   }
   return json({ sites, updated_at: derniere });
@@ -502,20 +579,23 @@ async function ecrireCookies(requete: Request, env: Env): Promise<Response> {
   if (sites instanceof Response) return sites;
 
   const ecrits: string[] = [];
+  const requetes: D1PreparedStatement[] = [];
   for (const [site, cookies] of Object.entries(sites)) {
     if (cookies.length === 0) {
-      await env.DB.prepare("DELETE FROM cookies WHERE site = ?").bind(site).run();
+      requetes.push(env.DB.prepare("DELETE FROM cookies WHERE site = ?").bind(site));
       continue;
     }
     const donnees = await chiffrer(cookies, env);
-    await env.DB.prepare(
-      "INSERT INTO cookies (site, data, updated_at) VALUES (?, ?, datetime('now')) " +
-      "ON CONFLICT(site) DO UPDATE SET data = excluded.data, updated_at = datetime('now')"
-    ).bind(site, donnees).run();
+    requetes.push(
+      env.DB.prepare(
+        "INSERT INTO cookies (site, data, updated_at) VALUES (?, ?, datetime('now')) " +
+        "ON CONFLICT(site) DO UPDATE SET data = excluded.data, updated_at = datetime('now')"
+      ).bind(site, donnees)
+    );
     ecrits.push(site);
   }
-  if (Object.keys(sites).length === 0) {
-    await env.DB.prepare("DELETE FROM cookies").run();
+  if (requetes.length > 0) {
+    await env.DB.batch(requetes);
   }
   const ligne = await env.DB.prepare("SELECT MAX(updated_at) AS updated_at FROM cookies")
     .first<{ updated_at: string | null }>();

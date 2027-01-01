@@ -68,7 +68,11 @@ struct ContentView: View {
                 // écritures en cours et au nettoyage des `.part` avant de
                 // suspendre l'app.
                 if model.running { BackgroundTransferGrace.shared.begin() }
-                model.stop()
+                if KDriveBatchController.shared.isRunning {
+                    KDriveBatchController.shared.stop(model: model)
+                } else {
+                    model.stop()
+                }
             }
         }
         .onChange(of: model.running) { _, running in

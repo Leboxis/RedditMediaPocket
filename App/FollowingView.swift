@@ -12,6 +12,7 @@ struct FollowingView: View {
     @State private var session = RedditSession.shared
     @State private var kDriveFreshness = KDriveFreshnessCenter.shared
     @State private var batch = KDriveBatchController.shared
+    @State private var kDriveUploader = KDriveContinuousUploadController.shared
     @Environment(\.dismiss) private var dismiss
     @State private var plateforme: PlateformeSuivi = .reddit
     @State private var friends: [String]?
@@ -672,7 +673,7 @@ struct FollowingView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(DSPrimaryButtonStyle())
-                .disabled(actifs.isEmpty || model.running)
+                .disabled(actifs.isEmpty || model.running || batch.isRunning || kDriveUploader.isUploading)
             }
 
             HStack(spacing: DS.space(2)) {
@@ -781,7 +782,7 @@ struct FollowingView: View {
         let actifs = selectionVisible
         let ordonnes = visibles.filter { actifs.contains($0) }
         let collections = ordonnes.map { collectionPourSuivi($0, plateforme: plateforme) }
-        guard !collections.isEmpty, kDriveConfigured, !batch.isRunning, !model.running else { return }
+        guard !collections.isEmpty, kDriveConfigured, !batch.isRunning, !model.running, !kDriveUploader.isUploading else { return }
         editMode = .inactive
         selection.removeAll()
         batch.startDownloadUploadAndDelete(
@@ -1029,7 +1030,7 @@ struct FollowingView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .disabled(model.running)
+        .disabled(model.running || batch.isRunning)
         .accessibilityLabel(L("Tout télécharger de \(username)", "Download all from \(username)"))
     }
 
@@ -1047,19 +1048,26 @@ struct FollowingView: View {
 
     private func enregistrerEditionManuelle() {
         guard let pseudoActuel = suiviManuelEnEdition else { return }
+        let saisie = pseudoManuelEdite
         erreurEditionManuelle = nil
         do {
             _ = try SuiviStore.renommerSuiviManuel(
                 pseudoActuel,
-                saisie: pseudoManuelEdite,
+                saisie: saisie,
                 plateforme: plateforme
             )
             rechargerSuivisManuels(plateforme: plateforme)
             suiviManuelEnEdition = nil
             pseudoManuelEdite = ""
         } catch {
-            // L'alerte d'édition se ferme d'elle-même : le détail sort via errorAlert.
-            erreurEditionManuelle = error.localizedDescription
+            let message = error.localizedDescription
+            suiviManuelEnEdition = nil
+            pseudoManuelEdite = ""
+            // Laisser l'alerte d'édition finir sa fermeture avant d'afficher l'erreur.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                erreurEditionManuelle = message
+            }
         }
     }
 
@@ -1246,7 +1254,7 @@ struct FollowingUserPosts: View {
                 } label: {
                     Image(systemName: "arrow.down.circle.fill").font(.title3)
                 }
-                .disabled(model.running)
+                .disabled(model.running || KDriveBatchController.shared.isRunning)
                 .accessibilityLabel(L("Tout télécharger", "Download all"))
             }
         }

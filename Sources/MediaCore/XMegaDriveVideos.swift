@@ -237,8 +237,11 @@ public enum XMegaDriveVideos {
                     try Task.checkCancellation()
                     if case NetworkError.refused(403) = error {
                         lastError = error
-                        needsRefresh = true
-                        break
+                        if attempt == 0 {
+                            needsRefresh = true
+                            break
+                        }
+                        continue
                     }
                     if case NetworkError.refused(let code) = error, code == 404 || code == 410 {
                         lastError = error

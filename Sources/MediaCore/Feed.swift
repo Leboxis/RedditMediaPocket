@@ -104,7 +104,8 @@ public enum FeedSource: Hashable, Sendable {
         }
         // Formes X testées en premier : `x.com/pseudo` contient « / » et serait
         // sinon lu comme un subreddit `x` nommé `com/pseudo`.
-        if lower.hasPrefix("tw/") || lower.hasPrefix("@") || lower.contains("x.com/") || lower.contains("twitter.com/") {
+        if lower.hasPrefix("tw/") || lower.hasPrefix("@")
+            || lower.range(of: "(?:^|//)(?:(?:www|mobile)\\.)?(?:x|twitter)\\.com/", options: .regularExpression) != nil {
             // Un post isolé n'est pas un compte : refuser explicitement plutôt
             // que d'échouer sur « status », qui n'est pas un pseudo valide.
             if XTwitterAPI.isStatusURL(trimmed) { throw XTwitterError.postUnsupported }

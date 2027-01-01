@@ -236,8 +236,14 @@ public enum XTwitterMedia {
         if type == "photo" {
             guard let raw = text(entry, "media_url_https") ?? text(entry, "url"),
                   var components = URLComponents(string: raw) else { return nil }
-            // `name=orig` est l'original téléversé ; X sert aussi `format`.
-            components.queryItems = [URLQueryItem(name: "name", value: "orig")]
+            // `name=orig` est l'original téléversé ; X sert aussi `format` sur les URL sans extension.
+            if (components.path as NSString).pathExtension.isEmpty {
+                var items = (components.queryItems ?? []).filter { $0.name != "name" }
+                items.append(URLQueryItem(name: "name", value: "orig"))
+                components.queryItems = items
+            } else {
+                components.queryItems = [URLQueryItem(name: "name", value: "orig")]
+            }
             guard let url = components.url, isMediaHost(url) else { return nil }
             return XMedia(id: id, kind: .image, url: url, width: width, height: height, bitrate: 0)
         }
@@ -266,7 +272,13 @@ public enum XTwitterMedia {
     private static func poster(_ entry: [String: Any]) -> URL? {
         guard let raw = text(entry, "media_url_https"),
               var components = URLComponents(string: raw) else { return nil }
-        components.queryItems = [URLQueryItem(name: "name", value: "small")]
+        if (components.path as NSString).pathExtension.isEmpty {
+            var items = (components.queryItems ?? []).filter { $0.name != "name" }
+            items.append(URLQueryItem(name: "name", value: "small"))
+            components.queryItems = items
+        } else {
+            components.queryItems = [URLQueryItem(name: "name", value: "small")]
+        }
         guard let url = components.url, isMediaHost(url) else { return nil }
         return url
     }

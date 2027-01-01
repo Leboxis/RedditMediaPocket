@@ -369,6 +369,7 @@ struct KDriveUploadLot {
     let skippedCount: Int
     let alreadyOnDriveURLs: [URL]
     let remoteFileCount: Int
+    var markUpToDateOnSuccess: Bool = true
 }
 
 @MainActor
@@ -389,6 +390,7 @@ final class KDriveContinuousUploadController {
     var activeUploadCount: Int { max(startedCount - completedCount, 0) }
     var activeLimit = KDriveContinuousUploadController.concurrentLimit
     private(set) var uploadedFileURLs: [URL] = []
+    private(set) var duplicatesDeleted = false
     private(set) var wasCancelled = false
     private(set) var activeLot: KDriveUploadLot?
     private(set) var finished = false
@@ -398,6 +400,14 @@ final class KDriveContinuousUploadController {
 
     private var activeTask: Task<Void, Never>?
     private var uploadGeneration = UUID()
+
+    func markUploadedFilesDeleted() {
+        uploadedFileURLs = []
+    }
+
+    func markDuplicateFilesDeleted() {
+        duplicatesDeleted = true
+    }
 
     func start(
         lot: KDriveUploadLot,
@@ -411,6 +421,7 @@ final class KDriveContinuousUploadController {
         let generation = UUID()
         uploadGeneration = generation
         wasCancelled = false
+        duplicatesDeleted = false
         finished = false
         finalError = nil
         activeLot = lot
@@ -549,10 +560,12 @@ final class KDriveContinuousUploadController {
                     if success > 0, let identifiant = SuiviStore.identifiantCollection(libelleCollection) {
                         SuiviStore.noterUpload(pseudo: identifiant.pseudo, plateforme: identifiant.plateforme)
                     }
-                    KDriveFreshnessCenter.shared.markUploaded(
-                        collectionLabel: libelleCollection,
-                        remoteFileCount: lot.remoteFileCount + success
-                    )
+                    if lot.markUpToDateOnSuccess {
+                        KDriveFreshnessCenter.shared.markUploaded(
+                            collectionLabel: libelleCollection,
+                            remoteFileCount: lot.remoteFileCount + success
+                        )
+                    }
                 }
                 progress = files.isEmpty ? 0 : 1
             }
@@ -648,8 +661,13 @@ final class KDriveContinuousUploadController {
                         succeeded: true,
                         errorMessage: nil
                     )
-                } catch {
-                    // On tombe dans le retour d'échec ci-dessous.
+                } catch let retryError {
+                    return KDriveContinuousUploadOutcome(
+                        fileURL: fileURL,
+                        fileName: fileURL.lastPathComponent,
+                        succeeded: false,
+                        errorMessage: retryError.localizedDescription
+                    )
                 }
             }
             return KDriveContinuousUploadOutcome(
@@ -710,8 +728,12 @@ final class KDriveContinuousUploadController {
                             token: cleanToken, driveId: cleanDriveId, directoryId: cleanDirectoryId
                         )
                         return
-                    } catch {
-                        throw KDriveError.serverError(code, L("\(originalName) refusé même renommé (\(fallback)) : \(message)", "\(originalName) rejected even renamed (\(fallback)): \(message)"))
+                    } catch let retryError {
+                        if DownloadFailurePolicy.isCancellation(retryError) { throw retryError }
+                        if case KDriveError.serverError(422, _) = retryError {
+                            throw KDriveError.serverError(code, L("\(originalName) refusé même renommé (\(fallback)) : \(message)", "\(originalName) rejected even renamed (\(fallback)): \(message)"))
+                        }
+                        throw retryError
                     }
                 }
             }
@@ -887,7 +909,8 @@ final class KDriveContinuousUploadController {
                     }
                     if attempt < maxChunkAttempts {
                         let retryAfter = chunkHTTP.value(forHTTPHeaderField: "Retry-After").flatMap { Double($0) }
-                        let wait = min(retryAfter ?? Double(attempt), 120)
+                        let rawWait = (retryAfter?.isFinite == true) ? retryAfter! : Double(attempt)
+                        let wait = min(max(rawWait, 0), 120)
                         LogCenter.kdrive(L("kDrive : chunk \(chunkIndex + 1)/\(totalChunks) de \(remoteFileName) en HTTP \(chunkHTTP.statusCode), nouvelle tentative dans \(Int(wait)) s.", "kDrive: chunk \(chunkIndex + 1)/\(totalChunks) of \(remoteFileName) got HTTP \(chunkHTTP.statusCode), retrying in \(Int(wait)) s."))
                         try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                     }
@@ -1194,7 +1217,7 @@ private struct KDriveContinuousUploadSheet: View {
                             }
                             .disabled(isDeleting)
                         }
-                        if duplicateDeletedCount == 0 && duplicateDeleteFailures == 0 && !alreadyOnDriveURLs.isEmpty {
+                        if duplicateDeletedCount == 0 && duplicateDeleteFailures == 0 && !uploader.duplicatesDeleted && !alreadyOnDriveURLs.isEmpty {
                             UploadActionButton(title: L("Supprimer \(alreadyOnDriveURLs.count) doublons du téléphone", "Delete \(alreadyOnDriveURLs.count) duplicates from phone"), systemImage: "trash", destructive: true) {
                                 showDuplicateDeleteConfirm = true
                             }
@@ -1327,6 +1350,7 @@ private struct KDriveContinuousUploadSheet: View {
             }.value
             deletedCount = deleted
             deleteFailures = failures
+            if failures == 0 { uploader.markUploadedFilesDeleted() }
             isDeleting = false
             if deleted > 0 || (failures == 0 && !urls.isEmpty) {
                 // La galerie et les compteurs relisent la collection active ;
@@ -1359,6 +1383,7 @@ private struct KDriveContinuousUploadSheet: View {
             }.value
             duplicateDeletedCount = deleted
             duplicateDeleteFailures = failures
+            if failures == 0 { uploader.markDuplicateFilesDeleted() }
             isDeleting = false
             if deleted > 0 || (failures == 0 && !urls.isEmpty) {
                 // La galerie et les compteurs relisent la collection active ;
@@ -1383,51 +1408,53 @@ struct KDriveUploadBanner: View {
     }
 
     var body: some View {
-        if visible, let lot = uploader.activeLot {
-            HStack(spacing: DS.space(2)) {
-                Button {
-                    presented = true
-                } label: {
-                    HStack(spacing: DS.space(2)) {
-                        Image(systemName: bannerIcon)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(bannerColor)
-                            .frame(width: 28, height: 28)
-                            .background(bannerColor.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.radiusS))
-                        Text(bannerText)
-                            .font(DS.monoCaption)
-                            .foregroundStyle(DS.onSurface)
-                            .lineLimit(1)
-                    }
-                    .frame(minHeight: 44)
-                }
-                .buttonStyle(DSPressableButtonStyle())
-                .accessibilityLabel(bannerAccessibilityLabel)
-
-                if uploader.finished && !uploader.isUploading {
+        Group {
+            if visible, let lot = uploader.activeLot {
+                HStack(spacing: DS.space(2)) {
                     Button {
-                        dismissed = true
+                        presented = true
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(DS.onSurfaceMuted)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                        HStack(spacing: DS.space(2)) {
+                            Image(systemName: bannerIcon)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(bannerColor)
+                                .frame(width: 28, height: 28)
+                                .background(bannerColor.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.radiusS))
+                            Text(bannerText)
+                                .font(DS.monoCaption)
+                                .foregroundStyle(DS.onSurface)
+                                .lineLimit(1)
+                        }
+                        .frame(minHeight: 44)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L("Masquer le bandeau kDrive", "Dismiss kDrive banner"))
+                    .buttonStyle(DSPressableButtonStyle())
+                    .accessibilityLabel(bannerAccessibilityLabel)
+
+                    if uploader.finished && !uploader.isUploading {
+                        Button {
+                            dismissed = true
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.onSurfaceMuted)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("Masquer le bandeau kDrive", "Dismiss kDrive banner"))
+                    }
+                }
+                .padding(.horizontal, DS.space(3))
+                .background(DS.surfaceElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(bannerColor.opacity(0.4)))
+                .shadow(color: DS.shadowColor.opacity(DS.shadowOpacity), radius: DS.shadowRadius, y: DS.shadowY)
+                .sheet(isPresented: $presented) {
+                    KDriveContinuousUploadSheet(lot: lot, token: kDriveToken, driveId: kDriveId)
                 }
             }
-            .padding(.horizontal, DS.space(3))
-            .background(DS.surfaceElevated, in: Capsule())
-            .overlay(Capsule().strokeBorder(bannerColor.opacity(0.4)))
-            .shadow(color: DS.shadowColor.opacity(DS.shadowOpacity), radius: DS.shadowRadius, y: DS.shadowY)
-            .sheet(isPresented: $presented) {
-                KDriveContinuousUploadSheet(lot: lot, token: kDriveToken, driveId: kDriveId)
-            }
-            .onChange(of: uploader.activeLot?.id) { _, _ in
-                dismissed = false
-            }
+        }
+        .onChange(of: uploader.activeLot?.id) { _, _ in
+            dismissed = false
         }
     }
 

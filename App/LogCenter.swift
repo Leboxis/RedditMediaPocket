@@ -89,10 +89,13 @@ final class LogCenter {
 
     private func appendEntry(_ entry: LogEntry) {
         entries.append(entry)
-        if entries.count > Self.maxMemory {
-            entries.removeFirst(entries.count - Self.maxMemory)
-        }
         if entry.level == .erreur { errorCount += 1 }
+        if entries.count > Self.maxMemory {
+            let overflow = entries.count - Self.maxMemory
+            let evictedErrors = entries.prefix(overflow).reduce(0) { $0 + ($1.level == .erreur ? 1 : 0) }
+            entries.removeFirst(overflow)
+            if evictedErrors > 0 { errorCount = max(0, errorCount - evictedErrors) }
+        }
     }
 
     private func flushPendingEntries() {
@@ -103,12 +106,17 @@ final class LogCenter {
         pendingBuffer.removeAll(keepingCapacity: true)
         var next = entries
         next.append(contentsOf: batch)
+        var evictedErrors = 0
         if next.count > Self.maxMemory {
-            next.removeFirst(next.count - Self.maxMemory)
+            let overflow = next.count - Self.maxMemory
+            evictedErrors = next.prefix(overflow).reduce(0) { $0 + ($1.level == .erreur ? 1 : 0) }
+            next.removeFirst(overflow)
         }
         entries = next
         let addedErrors = batch.reduce(0) { $0 + ($1.level == .erreur ? 1 : 0) }
-        if addedErrors > 0 { errorCount += addedErrors }
+        if addedErrors != evictedErrors {
+            errorCount = max(0, errorCount + addedErrors - evictedErrors)
+        }
     }
 
     private func flushDiskLines() {
@@ -320,7 +328,7 @@ struct LogsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var level: LogLevel?
     @State private var search = ""
-    @State private var exportURL: URL?
+    @State private var exportSelection: ExportSelection?
     @State private var copiedFeedback: String?
     @State private var confirmClear = false
     @AppStorage("logs.newestFirst") private var newestFirst = true
@@ -386,7 +394,7 @@ struct LogsView: View {
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                         .background(DS.background)
-                        .onChange(of: logs.entries.count) { _, _ in
+                        .onChange(of: logs.entries.last?.id) { _, _ in
                             guard autoFollow else { return }
                             let target = newestFirst ? visible.first : visible.last
                             guard let target else { return }
@@ -465,14 +473,18 @@ struct LogsView: View {
                         }
                         Divider()
                         Button {
-                            exportURL = logs.exportFile(level: level, search: search)
+                            if let url = logs.exportFile(level: level, search: search) {
+                                exportSelection = ExportSelection(files: [url])
+                            }
                         } label: {
                             Label(L("Exporter (.txt)", "Export (.txt)"), systemImage: "square.and.arrow.up")
                         }
                         .disabled(visible.isEmpty)
                         if logs.errorCount > 0 {
                             Button {
-                                exportURL = logs.exportFile(level: .erreur)
+                                if let url = logs.exportFile(level: .erreur) {
+                                    exportSelection = ExportSelection(files: [url])
+                                }
                             } label: {
                                 Label(L("Exporter les erreurs (.txt)", "Export errors (.txt)"), systemImage: "exclamationmark.triangle")
                             }
@@ -498,10 +510,7 @@ struct LogsView: View {
             } message: {
                 Text(L("Tout l’historique du journal sera définitivement supprimé.", "The entire log history will be permanently deleted."))
             }
-            .sheet(item: Binding(
-                get: { exportURL.map { ExportSelection(files: [$0]) } },
-                set: { if $0 == nil { exportURL = nil } }
-            )) { item in
+            .sheet(item: $exportSelection) { item in
                 ExportSheet(files: item.files).ignoresSafeArea()
             }
         }

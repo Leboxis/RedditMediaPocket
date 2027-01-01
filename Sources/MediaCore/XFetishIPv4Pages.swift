@@ -78,9 +78,13 @@ public enum XFetishIPv4Pages {
             return nil
         }
         while let end = lineEnd(from: cursor) {
-            let sizeField = bytes[cursor..<end].prefix(while: { $0 != 59 })
+            var sizeField = bytes[cursor..<end].prefix(while: { $0 != 59 })
+            while let first = sizeField.first, first == 32 || first == 9 { sizeField = sizeField.dropFirst() }
+            while let last = sizeField.last, last == 32 || last == 9 { sizeField = sizeField.dropLast() }
             guard !sizeField.isEmpty, sizeField.count <= 8,
+                  sizeField.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 70) || ($0 >= 97 && $0 <= 102) }),
                   let size = Int(String(decoding: sizeField, as: UTF8.self), radix: 16),
+                  size >= 0,
                   size <= maxResponseBytes - result.count else {
                 throw XFetishIPv4Error.invalidResponse
             }

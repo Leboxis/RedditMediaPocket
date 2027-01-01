@@ -17,7 +17,10 @@ struct DownloadFilterSheet: View {
     @State private var includes = ""
     @State private var excludes = ""
 
-    private var collectionLabel: String { model.activeCollection?.displayName ?? L("cette source", "this source") }
+    private var targetID: String? { model.resolvedSource?.id ?? model.activeUser }
+    private var collectionLabel: String {
+        model.resolvedSource?.displayName ?? model.activeCollection?.displayName ?? L("cette source", "this source")
+    }
 
     var body: some View {
         NavigationStack {
@@ -122,7 +125,7 @@ struct DownloadFilterSheet: View {
     }
 
     private func load() {
-        let filter = model.downloadFilter
+        let filter = targetID.map { DownloadFilterStore.load($0) } ?? model.downloadFilter
         kinds = filter.kinds
         useSince = filter.since != nil
         if let date = filter.since { since = date }

@@ -4,11 +4,12 @@ import datetime
 import json
 import pathlib
 import re
+import urllib.parse
 import zipfile
 
 
 def build_source(repo, version, ipa):
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo) or repo.split("/")[1] in (".", ".."):
         raise ValueError("Invalid owner/repository")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Version must be major.minor.patch")
@@ -33,9 +34,9 @@ def build_source(repo, version, ipa):
             "tintColor": "F97316",
             "versions": [{
                 "version": version,
-                "date": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+                "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
                 "localizedDescription": "Galerie compacte et correction des zones tactiles des miniatures.",
-                "downloadURL": f"{base}/{ipa.name}",
+                "downloadURL": f"{base}/{urllib.parse.quote(ipa.name, safe='')}",
                 "size": ipa.stat().st_size,
                 "minOSVersion": "26.0"
             }]
@@ -51,4 +52,7 @@ if __name__ == "__main__":
     p.add_argument("--ipa", required=True)
     p.add_argument("--output", required=True)
     a = p.parse_args()
-    pathlib.Path(a.output).write_text(json.dumps(build_source(a.repo, a.version, a.ipa), ensure_ascii=False, indent=2) + "\n")
+    pathlib.Path(a.output).write_text(
+        json.dumps(build_source(a.repo, a.version, a.ipa), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )

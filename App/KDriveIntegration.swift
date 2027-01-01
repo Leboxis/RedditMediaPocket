@@ -414,8 +414,12 @@ guard (200..<300).contains(httpResponse.statusCode) else {
                             token: cleanToken, driveId: cleanDriveId, directoryId: cleanDirectoryId
                         )
                         return
-                    } catch {
-                        throw KDriveError.serverError(code, L("\(originalName) refusé même renommé (\(fallback)) : \(message)", "\(originalName) rejected even renamed (\(fallback)): \(message)"))
+                    } catch let retryError {
+                        if DownloadFailurePolicy.isCancellation(retryError) { throw retryError }
+                        if case KDriveError.serverError(422, _) = retryError {
+                            throw KDriveError.serverError(code, L("\(originalName) refusé même renommé (\(fallback)) : \(message)", "\(originalName) rejected even renamed (\(fallback)): \(message)"))
+                        }
+                        throw retryError
                     }
                 }
             }
@@ -627,6 +631,7 @@ guard (200..<300).contains(httpResponse.statusCode) else {
     func cancelUpload() {
         uploadGeneration = UUID()
         wasCancelled = true
+        lastSuccessCount = uploadedFileURLs.count
         activeTask?.cancel()
         activeTask = nil
         isUploading = false
@@ -778,6 +783,7 @@ struct KDriveSettingsDetailView: View {
     @State private var isTestingConnection = false
     @State private var connectionStatus: KDriveConnectionStatus?
     @State private var connectionError: String?
+    @State private var testTask: Task<Void, Never>?
     @State private var showResetConfirm = false
 
     private var configured: Bool {
@@ -942,22 +948,39 @@ struct KDriveSettingsDetailView: View {
                 now = Date()
             }
         }
-        .onChange(of: token) { _, _ in connectionStatus = nil }
-        .onChange(of: driveId) { _, _ in connectionStatus = nil }
+        .onChange(of: token) { _, _ in
+            testTask?.cancel()
+            isTestingConnection = false
+            connectionStatus = nil
+        }
+        .onChange(of: driveId) { _, _ in
+            testTask?.cancel()
+            isTestingConnection = false
+            connectionStatus = nil
+        }
     }
 
     private func testConnection() {
+        testTask?.cancel()
+        let testedToken = token
+        let testedDriveId = driveId
         isTestingConnection = true
         connectionStatus = nil
         connectionError = nil
-        Task { @MainActor in
+        testTask = Task { @MainActor in
             do {
-                let name = try await KDriveService.shared.testConnection(token: token, driveId: driveId)
+                let name = try await KDriveService.shared.testConnection(token: testedToken, driveId: testedDriveId)
+                guard !Task.isCancelled, token == testedToken, driveId == testedDriveId else { return }
                 connectionStatus = .success(name)
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled, token == testedToken, driveId == testedDriveId else { return }
                 connectionError = error.localizedDescription
             }
-            isTestingConnection = false
+            if !Task.isCancelled, token == testedToken, driveId == testedDriveId {
+                isTestingConnection = false
+            }
         }
     }
 }
@@ -985,6 +1008,7 @@ struct KDriveFolderPickerView: View {
     @State private var errorMessage: String?
     @State private var showCreateFolder = false
     @State private var newFolderName = ""
+    @State private var loadTask: Task<Void, Never>?
 
     init(
         token: String,
@@ -1142,39 +1166,54 @@ struct KDriveFolderPickerView: View {
     }
 
     private func loadFolders() {
+        loadTask?.cancel()
+        let targetID = currentFolder.id
         isLoading = true
         errorMessage = nil
-        Task { @MainActor in
+        loadTask = Task { @MainActor in
             do {
-                folders = try await KDriveService.shared.fetchSubdirectories(
+                let fetched = try await KDriveService.shared.fetchSubdirectories(
                     token: token,
                     driveId: driveId,
-                    directoryId: currentFolder.id
+                    directoryId: targetID
                 )
+                guard !Task.isCancelled, currentFolder.id == targetID else { return }
+                folders = fetched
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled, currentFolder.id == targetID else { return }
                 errorMessage = error.localizedDescription
             }
-            isLoading = false
+            if !Task.isCancelled, currentFolder.id == targetID {
+                isLoading = false
+            }
         }
     }
 
     private func createNewFolder() {
         let cleanName = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else { return }
+        loadTask?.cancel()
+        let parentID = currentFolder.id
         isLoading = true
         errorMessage = nil
-        Task { @MainActor in
+        loadTask = Task { @MainActor in
             do {
                 let folder = try await KDriveService.shared.createDirectory(
                     token: token,
                     driveId: driveId,
-                    parentDirectoryId: currentFolder.id,
+                    parentDirectoryId: parentID,
                     folderName: cleanName
                 )
+                guard !Task.isCancelled, currentFolder.id == parentID else { return }
                 pathStack.append(KDrivePathNode(id: String(folder.id), name: folder.name))
                 folders = []
                 loadFolders()
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled, currentFolder.id == parentID else { return }
                 errorMessage = L("Échec de création : \(error.localizedDescription)", "Creation failed: \(error.localizedDescription)")
                 isLoading = false
             }

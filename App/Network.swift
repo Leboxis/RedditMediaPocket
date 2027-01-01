@@ -117,7 +117,9 @@ final class Network {
         if let body {
             request.httpMethod = "POST"
             request.httpBody = body
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            }
         }
         return request
     }
@@ -167,6 +169,7 @@ final class Network {
             // de subreddit (`/r/<sub>/<tri>.json`) alors que les listings
             // d'utilisateur passent. Dans les deux cas, une seule nouvelle
             // tentative est faite sur `old.reddit.com` (qui ne boucle pas).
+            try Task.checkCancellation()
             guard let fallback = RedditFeedHosts.fallback(from: url, status: code) else {
                 if let data = await redditBrowserFallback(url) { return (data, [:]) }
                 throw NetworkError.refused(code)
@@ -179,8 +182,11 @@ final class Network {
                                  "Fallback \(fallback.host ?? ""): listing served (\(result.data.count) bytes)."))
                 return result
             } catch {
+                if DownloadFailurePolicy.isCancellation(error) { throw error }
+                if case NetworkError.limited = error { throw error }
                 LogCenter.err(L("Repli \(fallback.host ?? "") refusé : \(error.localizedDescription)",
                                 "Fallback \(fallback.host ?? "") refused: \(error.localizedDescription)"))
+                try Task.checkCancellation()
                 if let data = await redditBrowserFallback(url) { return (data, [:]) }
                 throw NetworkError.refused(code)
             }
@@ -527,7 +533,11 @@ private final class StallWatchdog: NSObject, URLSessionTaskDelegate, @unchecked 
     private var lastActivity = Date()
     private var stopped = false
     private var pollTask: Task<Void, Never>?
-    private(set) var stalled = false
+    private var _stalled = false
+    var stalled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _stalled
+    }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         lock.lock()
@@ -564,13 +574,13 @@ private final class StallWatchdog: NSObject, URLSessionTaskDelegate, @unchecked 
 
     private func check() {
         lock.lock()
-        guard !stopped, let task, !stalled else { lock.unlock(); return }
+        guard !stopped, let task, !_stalled else { lock.unlock(); return }
         let bytes = task.countOfBytesReceived
         if bytes != lastBytes {
             lastBytes = bytes
             lastActivity = Date()
         } else if Date().timeIntervalSince(lastActivity) >= Self.interval {
-            stalled = true
+            _stalled = true
             lock.unlock()
             task.cancel()
             return

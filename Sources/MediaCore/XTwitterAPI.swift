@@ -144,7 +144,7 @@ public enum XTwitterAPI {
         // Accepte une adresse de profil collée depuis un partage : `x.com/pseudo`,
         // `https://www.twitter.com/pseudo/media`. L'ancre `//` ou le début de
         // chaîne évite de capturer un `x.com/` au milieu d'un autre texte.
-        if let range = name.range(of: "(?:^|//)(?:www\\.)?(?:x|twitter)\\.com/", options: .regularExpression) {
+        if let range = name.range(of: "(?:^|//)(?:(?:www|mobile)\\.)?(?:x|twitter)\\.com/", options: [.regularExpression, .caseInsensitive]) {
             name = String(name[range.upperBound...])
             name = String(name.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
         }
@@ -160,8 +160,8 @@ public enum XTwitterAPI {
     /// pas pris en charge, et le dire vaut mieux qu'une erreur de pseudo
     /// (« status » n'est pas un compte).
     public static func isStatusURL(_ text: String) -> Bool {
-        text.range(of: "(?:^|//)(?:www\\.)?(?:x|twitter)\\.com/[A-Za-z0-9_]+/status/",
-                   options: .regularExpression) != nil
+        text.range(of: "(?:^|//)(?:(?:www|mobile)\\.)?(?:x|twitter)\\.com/[A-Za-z0-9_]+/status/",
+                   options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// En-têtes des appels API. `ct0` est le jeton CSRF, renvoyé par X dans un

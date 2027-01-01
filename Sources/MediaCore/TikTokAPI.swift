@@ -57,7 +57,7 @@ public enum TikTokAPI {
         else if name.hasPrefix("@") { name = String(name.dropFirst()) }
         // Accepte une adresse de profil collée depuis un partage :
         // `tiktok.com/@pseudo`, `https://www.tiktok.com/@pseudo?lang=fr`.
-        if let range = name.range(of: "(?:^|//)(?:www\\.)?tiktok\\.com/", options: .regularExpression) {
+        if let range = name.range(of: "(?:^|//)(?:(?:www|m)\\.)?tiktok\\.com/", options: [.regularExpression, .caseInsensitive]) {
             name = String(name[range.upperBound...])
             name = String(name.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
         }
@@ -856,8 +856,8 @@ public enum TikTokWeb {
         var seen = Set<String>()
         var out: [TikTokMedia] = []
         for (index, image) in (objects(dictionary(item, "imagePost"), "images") ?? []).enumerated() {
-            guard let url = firstURL(dictionary(image, "imageURL"), "urlList"),
-                  isPlayableMediaHost(url), seen.insert("i\(index)-\(url.absoluteString)").inserted else { continue }
+            guard let url = allURLs(dictionary(image, "imageURL"), "urlList").first(where: { isPlayableMediaHost($0) }),
+                  seen.insert("i\(index)-\(url.absoluteString)").inserted else { continue }
             out.append(TikTokMedia(id: "\(itemID(item))-\(index + 1)", kind: .image, url: url))
         }
         guard out.isEmpty else { return out }
@@ -883,7 +883,8 @@ public enum TikTokWeb {
                 candidates = [text(variant, "PlayAddr"), text(variant, "playAddr")]
                     .compactMap { $0.flatMap(URL.init(string:)) }
             }
-            guard let url = candidates.first, isPlayableMediaHost(url) else { continue }
+            let playable = candidates.filter { isPlayableMediaHost($0) }
+            guard let url = playable.first else { continue }
             let gear = text(variant, "GearName") ?? text(variant, "gearName") ?? ""
             // Le nom de variante porte la définition (`adapt_lowest_1080_1`,
             // `adapt_lower_720_1`…) : la définition prime sur le débit — un
@@ -902,7 +903,7 @@ public enum TikTokWeb {
             // Le filtre d'hôte s'applique aussi ici : `urlList` contient des
             // adresses `www.tiktok.com/aweme/v1/play/` mortes, et les garder
             // ferait tenter un transfert qui ne peut que renvoyer du HTML.
-            bestMirrors = candidates.filter { $0 != url && isPlayableMediaHost($0) }
+            bestMirrors = playable.filter { $0 != url }
             bestLabel = "\(gear) (\(bitrate / 1000) kbps)"
         }
         if let url = bestURL, seen.insert(url.absoluteString).inserted {
@@ -933,8 +934,8 @@ public enum TikTokWeb {
     private static func cover(_ video: [String: Any]?) -> URL? {
         for key in ["cover", "originCover", "dynamicCover"] {
             let node = dictionary(video, key)
-            let candidate = firstURL(node, "urlList") ?? firstURL(node, "UrlList")
-            if let candidate, isPlayableMediaHost(candidate) { return candidate }
+            let urls = allURLs(node, "urlList") + allURLs(node, "UrlList")
+            if let candidate = urls.first(where: { isPlayableMediaHost($0) }) { return candidate }
         }
         return nil
     }

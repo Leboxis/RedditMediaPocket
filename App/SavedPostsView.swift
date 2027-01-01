@@ -78,7 +78,20 @@ final class FeedPreloadStore {
         self.bin = bin
     }
 
-    func cached(_ id: String) -> [URL]? { cache[id] }
+    func cached(_ id: String) -> [URL]? {
+        guard let hit = cache[id] else { return nil }
+        if hit.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
+            return hit
+        }
+        cache.removeValue(forKey: id)
+        return nil
+    }
+
+    func cancelAll() {
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
+        cache.removeAll()
+    }
 
     func thumbData(_ url: URL) async throws -> Data {
         guard let model else { throw NetworkError.invalid(L("Média indisponible.", "Media unavailable.")) }
@@ -87,7 +100,7 @@ final class FeedPreloadStore {
 
     func resolve(entry: SavedFeedEntry) async throws -> [URL] {
         guard let model, let bin else { throw NetworkError.invalid(L("Média indisponible.", "Media unavailable.")) }
-        if let hit = cache[entry.id] { return hit }
+        if let hit = cached(entry.id) { return hit }
         if let running = tasks[entry.id] { return try await running.value }
         let task = Task<[URL], Error> {
             let list: [Media]
@@ -104,6 +117,11 @@ final class FeedPreloadStore {
         tasks[entry.id] = task
         do {
             let urls = try await task.value
+            guard !Task.isCancelled else {
+                for url in urls { try? FileManager.default.removeItem(at: url) }
+                tasks[entry.id] = nil
+                throw CancellationError()
+            }
             cache[entry.id] = urls
             bin.add(urls)
             tasks[entry.id] = nil
@@ -309,7 +327,10 @@ struct SavedFeedView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onDisappear { bin.clear() }
+        .onDisappear {
+            preload.cancelAll()
+            bin.clear()
+        }
         .task(id: posts.map(\.id)) {
             preload.configure(model: model, bin: bin)
             let fresh = savedFeedEntries(from: posts)

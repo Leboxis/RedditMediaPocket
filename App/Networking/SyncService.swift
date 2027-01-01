@@ -37,7 +37,10 @@ final class SyncService {
             NotificationCenter.default.addObserver(
                 forName: .pocketDonneesDidChange, object: nil, queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in self?.planifierSynchronisation() }
+                MainActor.assumeIsolated {
+                    guard let self, !self.restaurationRecente else { return }
+                    self.planifierSynchronisation()
+                }
             }
         )
     }
@@ -72,8 +75,12 @@ final class SyncService {
             let existant = page.items.first(where: { $0.name == "suivis" })
             let local = PocketSnapshot.capturer()
             let aEnvoyer: PocketSnapshot
-            if let octets = existant?.data?.donneesJSON(),
-               let distant = try? JSONDecoder().decode(PocketSnapshot.self, from: octets) {
+            if let existant, let donneesExistantes = existant.data {
+                guard let octets = donneesExistantes.donneesJSON(),
+                      let distant = try? JSONDecoder().decode(PocketSnapshot.self, from: octets) else {
+                    etat = L("Format distant incompatible", "Incompatible remote format")
+                    return
+                }
                 aEnvoyer = local.fusionner(avec: distant)
                 restaurationRecente = true
                 aEnvoyer.appliquer()
@@ -106,6 +113,16 @@ final class SyncService {
 
     /// Récupère la copie distante et la fusionne avec l'état local (utile après réinstallation).
     func restaurer() async {
+        guard !syncEnCours else { return }
+        tacheAntiRebond?.cancel()
+        syncEnCours = true
+        defer {
+            syncEnCours = false
+            if syncEnAttente {
+                syncEnAttente = false
+                Task { @MainActor in await self.synchroniser() }
+            }
+        }
         do {
             let page = try await client.list(type: TypeItem.suivi.rawValue, search: "suivis", page: 1, limit: 20)
             guard let element = page.items.first(where: { $0.name == "suivis" }),

@@ -79,7 +79,7 @@ public enum InstagramAPI {
         if name.lowercased().hasPrefix("ig/") { name = String(name.dropFirst(3)) }
         else if name.hasPrefix("@") { name = String(name.dropFirst()) }
         // Adresse de profil collée depuis un partage : `instagram.com/<pseudo>`.
-        if let range = name.range(of: "(?:^|//)(?:www\\.)?instagram\\.com/", options: .regularExpression) {
+        if let range = name.range(of: "(?:^|//)(?:www\\.)?instagram\\.com/", options: [.regularExpression, .caseInsensitive]) {
             name = String(name[range.upperBound...])
             name = String(name.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
         }
@@ -98,7 +98,7 @@ public enum InstagramAPI {
     /// qu'une erreur de pseudo (« p » n'est pas un compte).
     public static func isPostURL(_ text: String) -> Bool {
         text.range(of: "(?:^|//)(?:www\\.)?instagram\\.com/(?:p|reel|reels|tv)/",
-                   options: .regularExpression) != nil
+                   options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Page publique du profil : elle porte les jetons d'API anonymes
@@ -356,7 +356,7 @@ public enum InstagramRelay {
     /// document. Les doublons sont retirés.
     public static func scriptURLs(inHTML data: Data) -> [URL] {
         let html = String(decoding: data, as: UTF8.self)
-        let pattern = #"https://static\.cdninstagram\.com/rsrc\.php/[^"'\s]+\.js"#
+        let pattern = #"https:\\?/\\?/static\.cdninstagram\.com\\?/rsrc\.php\\?/[^"'\s]+\.js(?:\?[^"'\s<>]*)?"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         let range = NSRange(html.startIndex..., in: html)
         var seen = Set<String>()
@@ -365,7 +365,9 @@ public enum InstagramRelay {
             guard let found = Range(match.range, in: html) else { continue }
             // Dans le document, l'adresse peut être échappée (`\u0025` pour
             // `%`, `\/` pour `/`) : elle est remise en forme avant usage.
-            let raw = String(html[found])
+            var raw = String(html[found])
+            while raw.hasSuffix("\\") { raw.removeLast() }
+            raw = raw
                 .replacingOccurrences(of: "\\u0025", with: "%")
                 .replacingOccurrences(of: "\\u0026", with: "&")
                 .replacingOccurrences(of: "\\/", with: "/")

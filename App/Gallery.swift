@@ -12,26 +12,53 @@ private actor ThumbnailCoordinator {
     private let maxConcurrent = 6
     private var running = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var inflight: [URL: Task<UIImage?, Never>] = [:]
+    private var inflight: [URL: (task: Task<UIImage?, Never>, waiters: Set<UUID>)] = [:]
 
     func run(url: URL, decode: @Sendable @escaping () async -> UIImage?) async -> UIImage? {
-        if let existing = inflight[url] {
-            return await existing.value
+        let waiterID = UUID()
+        let task: Task<UIImage?, Never>
+        if var existing = inflight[url] {
+            existing.waiters.insert(waiterID)
+            inflight[url] = existing
+            task = existing.task
+        } else {
+            let created = Task<UIImage?, Never> {
+                await acquire()
+                defer { release() }
+                guard !Task.isCancelled else { return nil }
+                return await decode()
+            }
+            inflight[url] = (created, [waiterID])
+            task = created
         }
-        let task = Task<UIImage?, Never> {
-            await acquire()
-            let result = await decode()
-            release()
-            return result
-        }
-        inflight[url] = task
         let image = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
-            task.cancel()
+            Task { await self.cancelWaiter(for: url, task: task, waiterID: waiterID) }
         }
-        inflight.removeValue(forKey: url)
+        finishWaiter(for: url, task: task, waiterID: waiterID)
         return image
+    }
+
+    private func cancelWaiter(for url: URL, task: Task<UIImage?, Never>, waiterID: UUID) {
+        guard var entry = inflight[url], entry.task == task,
+              entry.waiters.remove(waiterID) != nil else { return }
+        if entry.waiters.isEmpty {
+            inflight.removeValue(forKey: url)
+            entry.task.cancel()
+        } else {
+            inflight[url] = entry
+        }
+    }
+
+    private func finishWaiter(for url: URL, task: Task<UIImage?, Never>, waiterID: UUID) {
+        guard var entry = inflight[url], entry.task == task,
+              entry.waiters.remove(waiterID) != nil else { return }
+        if entry.waiters.isEmpty {
+            inflight.removeValue(forKey: url)
+        } else {
+            inflight[url] = entry
+        }
     }
 
     private func acquire() async {
@@ -42,14 +69,14 @@ private actor ThumbnailCoordinator {
         await withCheckedContinuation { continuation in
             waiters.append(continuation)
         }
-        running += 1
     }
 
     private func release() {
-        running = max(0, running - 1)
         if !waiters.isEmpty {
             let next = waiters.removeFirst()
             next.resume()
+        } else {
+            running = max(0, running - 1)
         }
     }
 }
@@ -129,11 +156,16 @@ struct MediaThumbnail: View {
             .clipped()
             .contentShape(Rectangle())
             .task(id: url) {
-                if displayImage == nil {
-                    image = await Thumbnails.shared.image(for: url)
-                } else if image == nil {
-                    image = displayImage
+                loaded = false
+                if let cached = Thumbnails.shared.cached(for: url) {
+                    image = cached
+                    loaded = true
+                    return
                 }
+                image = nil
+                let fetched = await Thumbnails.shared.image(for: url)
+                guard !Task.isCancelled else { return }
+                image = fetched
                 loaded = true
             }
     }
@@ -299,7 +331,7 @@ struct MediaPage: View {
             } else if url.pathExtension.lowercased() == "gif" {
                 if active { AnimatedImage(url: url) }
             } else if let image {
-                ZoomImage(image: image, zoomed: $zoomed)
+                ZoomImage(image: image, active: active, zoomed: $zoomed)
             } else if failed {
                 Image(systemName: "photo").foregroundStyle(DS.onSurfaceMuted)
             } else { ProgressView().tint(DS.onSurface) }
@@ -400,6 +432,7 @@ private struct AnimatedImage: UIViewRepresentable {
 
 private struct ZoomImage: UIViewRepresentable {
     let image: UIImage
+    let active: Bool
     @Binding var zoomed: Bool
     func makeUIView(context: Context) -> ImageScroll {
         let view = ImageScroll()
@@ -409,7 +442,15 @@ private struct ZoomImage: UIViewRepresentable {
         }
         return view
     }
-    func updateUIView(_ view: ImageScroll, context: Context) { view.imageView.image = image }
+    func updateUIView(_ view: ImageScroll, context: Context) {
+        view.imageView.image = image
+        view.onZoomChange = { [zoomed = $zoomed] value in
+            DispatchQueue.main.async { zoomed.wrappedValue = value }
+        }
+        if !active, view.zoomScale != 1 {
+            view.setZoomScale(1, animated: false)
+        }
+    }
 }
 
 private final class ImageScroll: UIScrollView, UIScrollViewDelegate {

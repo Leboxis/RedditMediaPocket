@@ -141,7 +141,15 @@ struct NewDownloadView: View {
 
     private var downloadButton: some View {
         Button {
-            if model.running { model.stop() } else { start() }
+            if model.running {
+                if KDriveBatchController.shared.isRunning {
+                    KDriveBatchController.shared.stop(model: model)
+                } else {
+                    model.stop()
+                }
+            } else {
+                start()
+            }
         } label: {
             HStack(spacing: DS.space(2)) {
                 if model.stopping {
@@ -180,6 +188,7 @@ struct NewDownloadView: View {
 
     private var cannotStart: Bool {
         guard !model.running else { return false }
+        if KDriveBatchController.shared.isRunning { return true }
         if model.sourceKind == "ts" { return !tikTokSession.hasSession || tikTokSession.clearing }
         if model.sourceKind == "tws" { return !xSession.hasSession || xSession.clearing }
         if model.sourceKind == "saved" { return !redditSession.hasSession || redditSession.clearing }
@@ -259,15 +268,25 @@ struct NewDownloadView: View {
     }
 
     private var isTwitterInput: Bool {
-        if let source = model.resolvedSource, case .twitterUser = source { return true }
+        if let source = model.resolvedSource {
+            switch source {
+            case .twitterUser, .twitterSaved: return true
+            default: return false
+            }
+        }
         // Le sélecteur reste pertinent tant que le champ X est vide/invalide.
-        return model.resolvedSource == nil && model.sourceKind == "tw"
+        return model.sourceKind == "tw"
     }
 
     private var isTikTokInput: Bool {
-        if let source = model.resolvedSource, case .tiktokUser = source { return true }
+        if let source = model.resolvedSource {
+            switch source {
+            case .tiktokUser, .tiktokSaved: return true
+            default: return false
+            }
+        }
         // Le sélecteur reste pertinent tant que le champ TikTok est vide/invalide.
-        return model.resolvedSource == nil && model.sourceKind == "tt"
+        return model.sourceKind == "tt"
     }
 
     @ViewBuilder private var sourceHintRow: some View {
@@ -419,7 +438,7 @@ struct NewDownloadView: View {
     }
 
     private func start() {
-        guard !model.running else { return }
+        guard !model.running, !cannotStart else { return }
         editing = false
         // Sauvegardés TikTok : choisir d'abord entre toutes les publications
         // enregistrées et un dossier de favoris du compte connecté.

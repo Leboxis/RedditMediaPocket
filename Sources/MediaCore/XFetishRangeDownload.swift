@@ -76,7 +76,8 @@ public enum XFetishRangeDownload {
         request.setValue("close", forHTTPHeaderField: "Connection")
         request.setValue(nil, forHTTPHeaderField: "Range")
         let fullRequest = request
-        let part = destination.appendingPathExtension("part")
+        let part = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
         let fm = FileManager.default
         var ownsPart = false
         defer { if ownsPart { try? fm.removeItem(at: part) } }

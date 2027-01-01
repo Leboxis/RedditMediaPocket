@@ -105,6 +105,14 @@ class FakeDB {
     }
     throw new Error(`requête run inattendue : ${sql}`);
   }
+
+  async batch(statements) {
+    const results = [];
+    for (const statement of statements) {
+      results.push(await statement.run());
+    }
+    return results;
+  }
 }
 
 class FakeStatement {
@@ -368,4 +376,61 @@ test("une enveloppe corrompue est ignorée au lieu de lever", async () => {
   const env = environnement();
   assert.equal(await dechiffrer("pas du json", env), null);
   assert.equal(await dechiffrer(JSON.stringify({ v: 1, iv: "??", data: "??" }), env), null);
+});
+
+test("un objet sites vide ne supprime pas les sessions existantes", async () => {
+  reinitialiserTentatives();
+  const env = environnement();
+  env.DB.cookies.set("reddit", await chiffrer([COOKIE], env));
+  const reponse = await worker.fetch(
+    avecCle("/api/cookies", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sites: {} }),
+    }),
+    env
+  );
+  assert.equal(reponse.status, 200);
+  assert.equal(env.DB.cookies.has("reddit"), true);
+});
+
+test("une ligne cookie non-tableau est normalisée en liste vide", async () => {
+  reinitialiserTentatives();
+  const env = environnement();
+  env.DB.cookies.set("reddit", JSON.stringify({ pas: "une liste" }));
+  const lecture = await worker.fetch(avecCle("/api/cookies"), env);
+  assert.equal(lecture.status, 200);
+  const corps = await lecture.json();
+  assert.deepEqual(corps.sites.reddit, []);
+});
+
+test("la validation d'un cookie vérifie aussi les champs optionnels", () => {
+  assert.equal(cookieValide({ ...COOKIE, version: 1, comment: null, portList: [443] }), true);
+  assert.equal(cookieValide({ ...COOKIE, version: "1" }), false);
+  assert.equal(cookieValide({ ...COOKIE, portList: [0] }), false);
+  assert.equal(cookieValide({ ...COOKIE, comment: 42 }), false);
+});
+
+test("un corps UTF-8 dépassant 1 Mo en octets répond 413", async () => {
+  reinitialiserTentatives();
+  const env = environnement();
+  const tropGrand = JSON.stringify({ name: "é".repeat(600_000) });
+  const reponse = await worker.fetch(
+    avecCle("/api/items", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: tropGrand,
+    }),
+    env
+  );
+  assert.equal(reponse.status, 413);
+});
+
+test("une page hors entier sûr retombe proprement sur la page 1", async () => {
+  reinitialiserTentatives();
+  const env = environnement();
+  const reponse = await worker.fetch(avecCle("/api/items?page=99999999999999999999"), env);
+  assert.equal(reponse.status, 200);
+  const corps = await reponse.json();
+  assert.equal(corps.page, 1);
 });

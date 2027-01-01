@@ -113,6 +113,7 @@ import MediaCore
         loadWatchdog?.cancel(); loadWatchdog = nil
         for task in fetchWatchdogs.values { task.cancel() }
         fetchWatchdogs.removeAll()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.hookName, contentWorld: .page)
         webView?.stopLoading(); webView?.navigationDelegate = nil
         webView?.removeFromSuperview(); webView = nil
         loadContinuation?.resume(returning: false); loadContinuation = nil

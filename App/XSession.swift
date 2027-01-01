@@ -23,6 +23,7 @@ import MediaCore
     private var credentialValues: [String] = []
     private var cachedCookies: [HTTPCookie] = []
     private(set) var clearing = false
+    @ObservationIgnored private var logoutGeneration = 0
     /// Cache court du jeton CSRF : chaque page GraphQL relisait tous les
     /// cookies WebKit, un aller-retour asynchrone à chaque page. X renouvelle
     /// `ct0` rarement en cours de session ; 30 s suffisent, et tout
@@ -55,15 +56,17 @@ import MediaCore
     /// bougé. Le `ct0` utilisé part de `csrfToken()`, qui relit les cookies à
     /// chaque appel : un jeton renouvelé est donc déjà pris en compte.
     func refresh() async {
+        let generation = logoutGeneration
         let cookies = await allCookies()
+        guard !clearing, generation == logoutGeneration else { return }
         cachedCookies = cookies
+        csrfCache = nil
         let identity = cookies.filter { $0.name == "auth_token" }
             .map { "\($0.domain)|\($0.path)|\($0.value)" }.sorted()
         let ready = !clearing && XTwitterCookiePolicy.hasLoginCookie(cookies: cookies)
         let apiReady = ready && XTwitterCookiePolicy.hasCredentials(cookies: cookies)
         let revoked = identity != credentialValues || !ready
         credentialValues = identity
-        if revoked { csrfCache = nil }
         // Les propriétés observées sont réaffectées uniquement sur un
         // changement réel : `refresh()` est appelé à chaque écriture de cookie
         // par WebKit, et une réaffectation inutile aurait invalidé les vues
@@ -99,7 +102,12 @@ import MediaCore
         if let csrfCache, Date().timeIntervalSince(csrfCache.date) < 30 {
             return csrfCache.value
         }
-        if cachedCookies.isEmpty { cachedCookies = await allCookies() }
+        let generation = logoutGeneration
+        if cachedCookies.isEmpty {
+            let cookies = await allCookies()
+            guard !clearing, generation == logoutGeneration else { return nil }
+            cachedCookies = cookies
+        }
         guard let token = XTwitterCookiePolicy.csrfToken(cookies: cachedCookies), !token.isEmpty else {
             return nil
         }
@@ -110,7 +118,12 @@ import MediaCore
     /// Identifiant du compte connecté (`twid`), pour nommer la collection des
     /// signets sans appel API. `nil` si le cookie n'est pas encore posé.
     func userID() async -> String? {
-        if cachedCookies.isEmpty { cachedCookies = await allCookies() }
+        let generation = logoutGeneration
+        if cachedCookies.isEmpty {
+            let cookies = await allCookies()
+            guard !clearing, generation == logoutGeneration else { return nil }
+            cachedCookies = cookies
+        }
         return XTwitterCookiePolicy.userID(cookies: cachedCookies)
     }
 
@@ -126,12 +139,18 @@ import MediaCore
     /// le jeton de session.
     func cookieHeader(for url: URL) async -> String? {
         guard !clearing, XTwitterCookiePolicy.allows(url) else { return nil }
-        if cachedCookies.isEmpty { cachedCookies = await allCookies() }
-        guard !clearing else { return nil }
+        let generation = logoutGeneration
+        if cachedCookies.isEmpty {
+            let cookies = await allCookies()
+            guard !clearing, generation == logoutGeneration else { return nil }
+            cachedCookies = cookies
+        }
+        guard !clearing, generation == logoutGeneration else { return nil }
         return XTwitterCookiePolicy.header(cookies: cachedCookies, for: url)
     }
 
     func logout() async {
+        logoutGeneration += 1
         clearing = true
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { continuation.resume() }

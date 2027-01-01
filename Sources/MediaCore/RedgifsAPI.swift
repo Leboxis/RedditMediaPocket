@@ -70,9 +70,14 @@ public enum RedgifsAPI {
         // Forme `#tag` et adresse `redgifs.com/niches/<tag>` ou
         // `/gifs/search?search_text=<tag>` acceptées telles quelles.
         if name.hasPrefix("#") { name = String(name.dropFirst()) }
+        var fromURL = false
         if let range = name.range(of: "(?:^|//)(?:www\\.)?redgifs\\.com/(?:niches/|gifs/search/?)",
-                                  options: .regularExpression) {
+                                  options: [.regularExpression, .caseInsensitive]) {
             name = String(name[range.upperBound...])
+            fromURL = true
+        }
+        if let fragment = name.firstIndex(of: "#") {
+            name = String(name[name.startIndex..<fragment])
         }
         if let query = name.firstIndex(of: "?") {
             let tail = String(name[name.index(after: query)...])
@@ -84,6 +89,9 @@ public enum RedgifsAPI {
             } else {
                 name = String(name[name.startIndex..<query])
             }
+        }
+        if fromURL, let slash = name.firstIndex(of: "/") {
+            name = String(name[name.startIndex..<slash])
         }
         name = name.replacingOccurrences(of: " ", with: "-").lowercased()
         guard name.range(of: "^[a-z0-9_-]{2,40}$", options: .regularExpression) != nil else {
@@ -99,7 +107,7 @@ public enum RedgifsAPI {
         if value.lowercased().hasPrefix("rg/") { value = String(value.dropFirst(3)) }
         value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if let range = value.range(of: "(?:^|//)(?:www\\.)?redgifs\\.com/(?:watch|ifr)/",
-                                   options: .regularExpression) {
+                                   options: [.regularExpression, .caseInsensitive]) {
             value = String(value[range.upperBound...])
             value = String(value.prefix { $0.isLetter || $0.isNumber })
         }

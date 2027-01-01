@@ -78,6 +78,20 @@ final class CookiesAPIClientTests: XCTestCase {
             XCTAssertEqual(message, "Non autorisé")
         }
     }
+
+    func testCookieRecordDefaultsAndMakeCookieProperties() throws {
+        let json = #"{"name":"sid","value":"abc","domain":".reddit.com","path":"/"}"#
+        let decoded = try JSONDecoder().decode(CookieRecord.self, from: Data(json.utf8))
+        XCTAssertFalse(decoded.secure)
+        XCTAssertFalse(decoded.httpOnly)
+        XCTAssertEqual(decoded.version, 0)
+
+        let insecure = try XCTUnwrap(
+            CookieRecord(name: "a", value: "1", domain: ".reddit.com", path: "/", secure: false, portList: [443]).makeCookie()
+        )
+        XCTAssertFalse(insecure.isSecure)
+        XCTAssertEqual(insecure.portList?.map(\.intValue), [443])
+    }
 }
 
 // MARK: - Faux transport

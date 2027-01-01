@@ -49,8 +49,12 @@ import MediaCore
     /// Seul `sessionid` est comparé. TikTok renouvelle `msToken` tout seul en
     /// cours de session : l'inclure ferait retomber l'indicateur « API
     /// acceptée » au moindre renouvellement de jeton.
+    @ObservationIgnored private var logoutGeneration = 0
+
     func refresh() async {
+        let generation = logoutGeneration
         let cookies = await allCookies()
+        guard !clearing, generation == logoutGeneration else { return }
         cachedCookies = cookies
         let identity = cookies.filter { $0.name == "sessionid" }
             .map { "\($0.domain)|\($0.path)|\($0.value)" }.sorted()
@@ -94,12 +98,18 @@ import MediaCore
     /// refusé (HTTP 403).
     func cookieHeader(for url: URL) async -> String? {
         guard !clearing, TikTokCookiePolicy.allows(url) else { return nil }
-        if cachedCookies.isEmpty { cachedCookies = await allCookies() }
-        guard !clearing else { return nil }
+        let generation = logoutGeneration
+        if cachedCookies.isEmpty {
+            let cookies = await allCookies()
+            guard !clearing, generation == logoutGeneration else { return nil }
+            cachedCookies = cookies
+        }
+        guard !clearing, generation == logoutGeneration else { return nil }
         return TikTokCookiePolicy.header(cookies: cachedCookies, for: url)
     }
 
     func logout() async {
+        logoutGeneration += 1
         clearing = true
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { continuation.resume() }
